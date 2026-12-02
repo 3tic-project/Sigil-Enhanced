@@ -425,9 +425,31 @@ U RecordRoot(const U &name)
 U CleanLanguage(const std::optional<U> &content)
 {
     const U value = content.value_or(U());
-    const size_t dash = value.find(U'-');
-    if (dash == U::npos) return ReplaceFunctions::Lower(value);
-    return ReplaceFunctions::Lower(value.substr(0, dash)) + L("-") + ReplaceFunctions::Upper(value.substr(dash + 1));
+    U tag = Strip(value);
+    if (tag.empty()) return value;
+    std::replace(tag.begin(), tag.end(), U'_', U'-');
+
+    // Match bcp47_utils: after a singleton, extension/private subtags stay lowercase.
+    U result;
+    bool inExtension = false;
+    size_t start = 0;
+    while (true) {
+        const size_t end = tag.find(U'-', start);
+        const U subtag = tag.substr(start, end - start);
+        U normalized = ReplaceFunctions::Lower(subtag);
+        if (start == 0) {
+            inExtension = normalized == U"x";
+        } else if (subtag.size() == 1) {
+            inExtension = true;
+        } else if (!inExtension && (subtag.size() == 4 || subtag.size() == 2)
+                   && std::all_of(subtag.begin(), subtag.end(), [](char32_t c) { return QChar::isLetter(c); })) {
+            normalized = subtag.size() == 4 ? ReplaceFunctions::Capitalize(subtag) : ReplaceFunctions::Upper(subtag);
+        }
+        result += normalized;
+        if (end == U::npos) return result;
+        result += U'-';
+        start = end + 1;
+    }
 }
 
 struct Extracted {
