@@ -733,6 +733,24 @@ Agent 专用工具，不在公共 `sigil.*` MCP catalog 中。
 在 **Plugins → Plugin Logs** 的筛选框中输入该 ID，即可查看对应的运行记录、
 stdout、stderr 和宿主终态。
 
+## 插件打包、部署与回滚
+
+在 Edit 或 Auto 模式中，可让 Agent 从已有源码目录打包，以及按任务要求安装、更新或回滚。
+工作流使用以下工具。
+
+| 工具 | 用途 |
+| --- | --- |
+| `plugin.package.build` | 根据已有插件目录和可选文件清单生成 ZIP，返回 `artifact_digest` |
+| `plugin.release.inspect` | 检查 ZIP、源码摘要和依赖锁是否仍匹配 |
+| `plugin.install` | 用构建产物摘要安装新插件 |
+| `plugin.version.list` | 用安装目录名查询当前摘要和历史 `version_id` |
+| `plugin.update` | 提交产物摘要和当前安装摘要，更新并保存原版本 |
+| `plugin.version.rollback` | 提交历史版本 ID 和当前安装摘要，恢复代码和插件偏好 |
+
+在 Ask 和 Plan 模式中可查询产物和历史。运行中的插件返回 `PLUGIN_BUSY`，可在它运行结束后重试。
+部署结果的 `run_id` 可在 **Plugins → Plugin Logs** 查看。插件功能通过独立的真实运行验证。
+[插件打包和版本历史](LivePythonPluginAPI.md#build-deploy-and-restore-plugins)
+
 ## 导出
 
 停靠栏 **Export** 菜单：

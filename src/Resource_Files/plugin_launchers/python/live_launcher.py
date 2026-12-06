@@ -90,7 +90,7 @@ def main(argv=None):
                 "writable": args.plugin_type == "edit"
             }
             wrapper = wrapper_class(
-                plugin, os.path.dirname(plugin_home), args.plugin_name, **wrapper_options
+                plugin, os.path.dirname(plugin_home), os.path.basename(plugin_home), **wrapper_options
             )
             containers = {
                 "edit": CompatBookContainer,

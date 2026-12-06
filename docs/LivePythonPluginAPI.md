@@ -546,6 +546,51 @@ If an application exits before writing a terminal event, its run appears as
 are cleaned up when a new log writer starts, after 30 days. Logs retain text
 printed by plugins, which can include EPUB content or sensitive values.
 
+## Build, deploy and restore plugins
+
+Use **Plugins → Build Plugin ZIP…** and select a plugin source folder containing
+`plugin.xml` and `plugin.py`. Sigil builds and reopens the archive to verify its
+contents. Install the exported ZIP through **Plugins → Manage Plugins**.
+Use **Plugins → Plugin Version History…** to restore a saved version.
+
+The ZIP has one top-level directory named after the source folder. Name the
+exported ZIP after that directory, optionally followed by `_version`. The
+directory name is the installation ID. The manifest supplies the display name
+and the runtime. For reproducible output, the builder uses sorted UTF-8 entry
+paths, stored entries, a fixed timestamp and fixed ZIP permissions. Source
+inventory limits apply to paths, entry counts and bytes. Default discovery
+excludes hidden files, tests, fixtures, EPUBs, caches, logs and common local
+credential files. An Agent can pass an explicit list of eligible relative paths.
+
+Managed artifacts live in `plugin-artifacts/` under the preferences directory.
+Their manifests record archive and source SHA-256 digests, target runtime,
+builder and host API fingerprint, and dependency-lock digest when present.
+Source or lock-file edits require a fresh build before managed installation or
+export. Archive verification checks package integrity and the manifest. Actual
+plugin behavior is verified by running fixtures against the target runtime.
+
+Manage Plugins and Agent deployment tools use the same installer. It verifies a
+staged candidate before switching directories, refreshes the plugin registry
+and menus, and moves the prior code into version history. Updates preserve the
+active plugin preferences. Rollback verifies the saved digest and restores the
+code and preference snapshot together. The outgoing version is saved so it can
+also be restored. Sigil runtime overrides and EPUB content follow their existing
+settings and undo mechanisms.
+
+Deployment uses locks shared by Sigil instances using the same preferences
+directory. An active Legacy run or Live session prevents changes to its
+installed plugin until it ends. A digest mismatch reports an installed-version
+conflict. After an interrupted switch, startup uses the journal in
+`plugin-deployments/` to restore the previous version or finish cleaning up a
+committed deployment. If recovery cannot verify its inputs, it keeps the journal
+and available directories for inspection. Keep this directory with the profile
+when backing up plugin history. It includes plugin preference snapshots.
+
+Builds, installs, updates, recoveries and rollbacks appear in **Plugin Logs**.
+Deployment events include the applicable archive and source digests. Installed
+Legacy and Live runs also record their source digest so they can be matched to
+the deployed version.
+
 ### Plugin engineering audit
 
 The v0.2 PRD pins `71e3f601aa01be9d87ba03643e2bdabe0a0be5db`.
@@ -558,16 +603,15 @@ points and gaps.
 | Agent interaction | `MainWindow::UpdateAgentEditorContext` and `UpdateAgentSelectedFilesContext` supply passive editor and Book Browser context. Active requests now suspend the current tool batch, preserving the original call ID and book session. Confirmed Code View samples carry resource revisions and UTF-16 coordinates. |
 | Launch and completion | `ExecutePluginByName` handles menu, quick launch and Automate. Legacy `PluginRunner` interprets launcher XML and imports results after process exit. Live `PluginSession` handles `session.finish` and process exit, and its manager handles input-book replacement. Both protocols contribute host-side outcomes to run history. |
 | Concurrency | The Live manager and writer lock belong to each MainWindow. Snippets use the Live launcher. Their synchronous caller already waits using a Qt event loop. Shared log persistence uses a separate writer and a per-process ownership lock. |
-| Deployment | `PluginDB::add_plugin` unpacks directly into the installed plugin directory before loading the manifest. Engineering updates will need staged installation, digest checks and a recovery journal. |
+| Deployment | `PluginDB::add_plugin` and Agent tools use staged extraction, identity and digest checks, a journal and version backups. The runtime holds a lease on the installed directory until its process closes. |
 | Integration host | The repository has a macOS Ninja Debug harness that relinks a temporary executable using the real application objects, Python launcher and isolated preferences. It can validate plugin and fixture behavior in the same host used by Sigil. Windows and Linux need separate runtime verification. |
 
 The shared infrastructure covers local run history, Live RPC and compensation
 traces, and active Agent sampling with tool-call continuation.
 [Native Agent interaction](NativeAgent.md#运行中的取样)
 
-Agent log query tools, external directory enumeration, project workspaces,
-fixture coordination, packaging, and deployment and rollback are subsequent
-phases. A Live test can already point `Plugin::set_root_path` at a disposable
+Agent log query tools, external directory enumeration, project workspaces
+and automated fixture coordination are subsequent phases. A Live test can already point `Plugin::set_root_path` at a disposable
 candidate directory. The Legacy GUI runner resolves the installed name via
 PluginDB, so a Legacy engineering verifier needs its own runtime target and
 preferences. The packaged application will also need a local API index for
@@ -582,7 +626,10 @@ patches, transactions, rollback, and the writer lease. The plugin log unit test
 covers independent streams, multibyte decoding, truncation, interrupted runs
 and retention. The macOS Debug integration tests launch Legacy and Live Python
 processes against fixture books, check persisted run outcomes and RPC recovery,
-and verify the Plugin Logs menu and run ID filter. They also cover process-kill recovery,
+and verify the Plugin Logs menu and run ID filter. The deployment tests cover
+deterministic ZIPs, process exit during update and rollback, digest conflicts,
+active sessions, v1 to v2 updates and restoration through the version history.
+They also cover process-kill recovery,
 compensation after failed mutations, and writer reacquisition. Active-editor
 UI restoration and the Windows/Linux runtime matrix require separate
 acceptance. [Live Python plugin audit](LivePythonPluginSecurityAudit.md)

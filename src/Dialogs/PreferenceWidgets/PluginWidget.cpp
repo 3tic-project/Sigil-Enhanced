@@ -238,7 +238,9 @@ void PluginWidget::addPlugin()
         return;
     }
 
-    PluginDB::AddResult ar = PluginDB::instance().add_plugin(zippath);
+    QString installedName, deploymentError, installedDigest;
+    PluginDB::AddResult ar = PluginDB::instance().add_plugin(zippath, false, &installedName,
+                                                            &deploymentError, std::nullopt, &installedDigest);
     // Save the last folder used for adding plugin zips
     m_LastFolderOpen = QFileInfo(zippath).absolutePath();
     SettingsStore settings;
@@ -265,29 +267,22 @@ void PluginWidget::addPlugin()
             msgBox.setDefaultButton(noButton);
             msgBox.exec();
             if (msgBox.clickedButton() == yesButton) {
-                reInstallPlugin(zippath);
+                reInstallPlugin(zippath, installedDigest);
             }
             return;
         }
         //-------------------------------------------------------------------------------------
         case PluginDB::AR_UNZIP:
-            Utility::DisplayStdWarningDialog(tr("Error: Plugin Could Not be Unzipped."));
-            return;
         case PluginDB::AR_INVALID:
-            Utility::DisplayStdWarningDialog(tr("Error: Plugin not a valid Sigil plugin."));
+        case PluginDB::AR_BUSY:
+        case PluginDB::AR_DEPLOYMENT:
+            Utility::DisplayStdWarningDialog(deploymentError);
             return;
         case PluginDB::AR_SUCCESS:
             break;
     }
 
-    QFileInfo zipinfo(zippath);
-    QString pluginname = zipinfo.baseName();
-    // strip off any versioning present in zip name after first "_" to get internal folder name
-    int version_index = pluginname.indexOf("_");
-    if (version_index > -1) {
-        pluginname.truncate(version_index);
-    }
-
+    const QString pluginname = installedName;
     Plugin *p = PluginDB::instance().get_plugin(pluginname);
 
     if (p == NULL) {
@@ -327,10 +322,15 @@ void PluginWidget::removePlugin()
 
     int row = ui.pluginTable->row(itemlist.at(0));
     QString pluginname = ui.pluginTable->item(row, PluginWidget::NameField)->text();
+    QString error;
+    if (!PluginDB::instance().remove_plugin(pluginname, &error)) {
+        ui.pluginTable->setSortingEnabled(true);
+        Utility::DisplayStdWarningDialog(error);
+        return;
+    }
     m_RuntimeModes.remove(pluginname);
     m_isDirty = true;
     ui.pluginTable->removeRow(row);
-    PluginDB::instance().remove_plugin(pluginname);
     ui.pluginTable->resizeColumnsToContents();
 
 
@@ -373,20 +373,15 @@ void PluginWidget::removeAllPlugins()
     QPushButton *noButton  = msgBox.addButton(QMessageBox::No);
     msgBox.setDefaultButton(noButton);
     msgBox.exec();
-    if (msgBox.clickedButton() == yesButton) {
-        ui.pluginTable->setSortingEnabled(false);
-        while (ui.pluginTable->rowCount() > 0) {
-            ui.pluginTable->removeRow(0);
-        }
-        PluginDB::instance().remove_all_plugins();
-    m_RuntimeModes.clear();
-    m_isDirty = true;
-        ui.pluginTable->resizeColumnsToContents();
-        ui.pluginTable->setSortingEnabled(true);
+    if (msgBox.clickedButton() != yesButton) return;
+    const auto failed = PluginDB::instance().remove_all_plugins();
+    readSettings();
+    for (const QString &name : m_RuntimeModes.keys()) {
+        if (!PluginDB::instance().get_plugin(name)) m_RuntimeModes.remove(name);
     }
-    foreach(QComboBox* cb, m_qlcbxs) {
-        cb->clear();
-        cb->setCurrentIndex(-1);
+    m_isDirty = true;
+    if (!failed.isEmpty()) {
+        Utility::DisplayStdWarningDialog(tr("Could not remove these plugins: %1").arg(failed.join(QStringLiteral(", "))));
     }
 }
 

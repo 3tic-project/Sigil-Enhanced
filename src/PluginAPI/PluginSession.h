@@ -37,6 +37,8 @@ class QTemporaryFile;
 class QTemporaryDir;
 class QTimer;
 
+namespace PluginEngineering { class RunLease; }
+
 namespace PluginApi
 {
 class TextTransaction;
@@ -216,6 +218,7 @@ private:
     bool m_SnippetMutated = false;
     QString m_SnippetPath;
     std::unique_ptr<PluginLogging::RunLog> m_RunLog;
+    std::shared_ptr<PluginEngineering::RunLease> m_RunLease;
     QString m_LogOutcome;
     bool m_StoppingProcess = false;
     bool m_ObservedExit = false;

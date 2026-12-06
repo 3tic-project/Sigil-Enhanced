@@ -90,6 +90,8 @@ set( AGENT_FILES
     Agent/Core/AgentRunner.cpp
     Agent/Tools/InteractionTools.cpp
     Agent/Tools/InteractionTools.h
+    Agent/Tools/PluginDeploymentTools.cpp
+    Agent/Tools/PluginDeploymentTools.h
     Agent/Core/AgentRunner.h
     Agent/Core/AgentSession.cpp
     Agent/Core/AgentSession.h
@@ -363,6 +365,8 @@ set( DIALOG_FILES
     Dialogs/MetaEditorItemDelegate.h
     Dialogs/HeadingSelector.cpp
     Dialogs/HeadingSelector.h
+    Dialogs/PluginDeploymentDialog.cpp
+    Dialogs/PluginDeploymentDialog.h
     Dialogs/PluginLogsDialog.cpp
     Dialogs/PluginLogsDialog.h
     PluginLogging/PluginRunLog.cpp
@@ -701,6 +705,10 @@ set( MISC_FILES
     Misc/PasteTarget.h
     Misc/Plugin.cpp
     Misc/Plugin.h
+    PluginEngineering/PluginPackage.cpp
+    PluginEngineering/PluginPackage.h
+    PluginEngineering/PluginDeployment.cpp
+    PluginEngineering/PluginDeployment.h
     Misc/PluginDB.cpp
     Misc/PluginDB.h
     Misc/SearchOperations.cpp

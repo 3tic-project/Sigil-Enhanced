@@ -21,12 +21,13 @@
 **
 *************************************************************************/
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QStringList>
-#include <QXmlStreamReader>
 
+#include "PluginEngineering/PluginPackage.h"
 #include "Misc/Plugin.h"
 #include "Misc/PluginDB.h"
 #include "Misc/SettingsStore.h"
@@ -119,118 +120,180 @@ QString PluginDB::launcherRoot()
     return base.absolutePath();
 }
 
+namespace {
+
+PluginEngineering::Result recordDeployment(const QString &operation, const QString &target,
+                                          PluginLogging::Origin origin,
+                                          const std::function<PluginEngineering::Result()> &action)
+{
+    PluginLogging::RunLog log(PluginLogging::Store::application(Utility::DefinePrefsDir()),
+                              target, {}, QStringLiteral("deployment"), origin, {{"operation", operation}});
+    auto result = action();
+    QJsonObject fields;
+    for (const QString &key : QStringList{"artifact_digest", "source_digest", "installed_digest", "previous_digest",
+                                            "plugin_id", "version", "saved_version_id", "restored_version_id",
+                                            "candidate_digest", "cleanup_pending", "unchanged"}) {
+        if (result.data.contains(key)) fields.insert(key, result.data.value(key));
+    }
+    if (!result.ok()) fields.insert("code", result.code);
+    log.finish(result.ok() ? QStringLiteral("succeeded") : QStringLiteral("failed"), fields, result.message);
+    result.data.insert("run_id", log.id());
+    return result;
+}
+
+} // namespace
+
 void PluginDB::load_plugins_from_disk(bool force)
 {
-    QDir        d(pluginsPath());
-    QStringList dplugins;
-
-    if (!d.exists()) {
-        return;
+    const auto recovered = PluginEngineering::Deployment(Utility::DefinePrefsDir()).recoverAll();
+    for (const auto &outcome : recovered) {
+        recordDeployment(QStringLiteral("recover"), outcome.data.value("plugin_id").toString(),
+                         PluginLogging::Origin::Host, [&]() { return outcome; });
+        if (!outcome.ok()) qWarning("%s", qPrintable(outcome.message));
     }
-
-    dplugins = d.entryList(QStringList("*"), QDir::Dirs|QDir::NoDotAndDotDot);
-
-    Q_FOREACH(QString p, dplugins) {
-        add_plugin_int(p, force);
+    const QDir dir(pluginsPath());
+    if (!dir.exists()) return;
+    if (force) {
+        qDeleteAll(m_plugins);
+        m_plugins.clear();
     }
-
+    for (const QString &entry : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks)) {
+        add_plugin_int(entry);
+    }
     emit plugins_changed();
 }
 
-PluginDB::AddResult PluginDB::add_plugin(const QString &path, bool force)
+PluginDB::AddResult PluginDB::add_plugin(const QString &path, bool force, QString *installedName, QString *error,
+                                        std::optional<QString> expectedInstalled, QString *installedDigest)
 {
-    PluginDB::AddResult ret;
-    QFileInfo zipinfo(path);
-    QString name = zipinfo.baseName();
-
-    // strip off any versioning present in zip name after first "_" to get internal folder name
-    int version_index = name.indexOf("_");
-    if (version_index > -1) {
-        name.truncate(version_index);
+    auto result = recordDeployment(force ? QStringLiteral("update") : QStringLiteral("install"),
+        QFileInfo(path).fileName(), PluginLogging::Origin::Menu, [&]() {
+            return PluginEngineering::Deployment(Utility::DefinePrefsDir()).installZip(path, force, expectedInstalled);
+        });
+    if (installedDigest) *installedDigest = result.data.value("installed_digest").toString();
+    if (result.ok()) {
+        if (installedName) *installedName = result.data.value("name").toString();
+        refreshInstalled(result.data.value("plugin_id").toString());
+        return AR_SUCCESS;
     }
-
-    if (!verify_plugin_zip(path, name)) {
-        return PluginDB::AR_INVALID;
-    }
-
-    if (!Utility::UnZip(path, pluginsPath())) {
-        return PluginDB::AR_UNZIP;
-    }
-
-    ret = add_plugin_int(name, force);
-    if (ret != PluginDB::AR_SUCCESS) {
-        // Couldn't load the plugin so remove it.
-        Utility::removeDir(pluginsPath() + "/" + name);
-    } else {
-        emit plugins_changed();
-    }
-
-    return ret;
+    if (error) *error = result.message;
+    if (result.code == QLatin1String("PLUGIN_EXISTS")) return AR_EXISTS;
+    if (result.code == QLatin1String("PLUGIN_BUSY")) return AR_BUSY;
+    if (result.code == QLatin1String("INVALID_MANIFEST")) return AR_XML;
+    if (result.code == QLatin1String("INVALID_ARCHIVE")) return AR_INVALID;
+    return AR_DEPLOYMENT;
 }
 
-PluginDB::AddResult PluginDB::add_plugin_int(const QString &name, bool force)
+PluginEngineering::Result PluginDB::buildArtifact(const QString &source, const QStringList &selected,
+                                                   const QString &origin, PluginLogging::Origin launchOrigin,
+                                                   const QString &expectedSourceDigest)
 {
-    Plugin *plugin;
-
-    if (!force && m_plugins.contains(name)) {
-        return PluginDB::AR_EXISTS;
-    }
-
-    plugin = load_plugin(name);
-    if (plugin == NULL) {
-        return PluginDB::AR_XML;
-    }
-
-    if (force && m_plugins.contains(name)) {
-        delete m_plugins.take(plugin->get_name());
-    }
-
-    m_plugins.insert(plugin->get_name(), plugin);
-    return PluginDB::AR_SUCCESS;
+    return recordDeployment(QStringLiteral("build"), QDir(source).dirName(), launchOrigin, [&]() {
+        return PluginEngineering::buildArtifact(Utility::DefinePrefsDir(), source, selected, apiFingerprint(), origin, expectedSourceDigest);
+    });
 }
 
-bool PluginDB::verify_plugin_zip(const QString &path, const QString &name)
+PluginEngineering::Result PluginDB::installArtifact(const QString &digest, const QString &expectedInstalled)
 {
-    QStringList filelist = Utility::ZipInspect(path);
-    if (filelist.isEmpty()) {
+    const QString prefs = Utility::DefinePrefsDir();
+    auto result = recordDeployment(expectedInstalled.isEmpty() ? QStringLiteral("install") : QStringLiteral("update"),
+        digest, PluginLogging::Origin::Agent, [&]() {
+            const auto candidate = PluginEngineering::inspectArtifact(prefs, digest, true);
+            if (!candidate.ok()) return candidate;
+            return PluginEngineering::Deployment(prefs).installZip(candidate.data.value("zip_path").toString(),
+                !expectedInstalled.isEmpty(), expectedInstalled, digest);
+        });
+    if (result.ok()) refreshInstalled(result.data.value("plugin_id").toString());
+    return result;
+}
+
+PluginEngineering::Result PluginDB::rollbackPlugin(const QString &id, const QString &version,
+                                                    const QString &expected, PluginLogging::Origin origin)
+{
+    auto result = recordDeployment(QStringLiteral("rollback"), id, origin, [&]() {
+        return PluginEngineering::Deployment(Utility::DefinePrefsDir()).rollback(id, version, expected);
+    });
+    if (result.ok()) refreshInstalled(id);
+    return result;
+}
+
+PluginEngineering::Result PluginDB::pluginVersions(const QString &id) const
+{
+    return PluginEngineering::Deployment(Utility::DefinePrefsDir()).versions(id);
+}
+
+QString PluginDB::apiFingerprint()
+{
+    const QDir launchers(launcherRoot() + QStringLiteral("/python"));
+    const auto sdk = PluginEngineering::readTree(launchers.filePath(QStringLiteral("sigil_live")),
+                                                  PluginEngineering::TreeKind::InstalledCode);
+    if (!sdk.result.ok()) return {};
+    QByteArray parts = sdk.digest.toLatin1();
+    for (const QString &file : QStringList{"launcher.py", "live_launcher.py", "bookcontainer.py", "wrapper.py",
+                                            "inputcontainer.py", "outputcontainer.py", "validationcontainer.py"}) {
+        parts += PluginEngineering::fileDigest(launchers.filePath(file)).toLatin1();
+    }
+    return QString::fromLatin1(QCryptographicHash::hash(parts, QCryptographicHash::Sha256).toHex());
+}
+
+PluginDB::AddResult PluginDB::add_plugin_int(const QString &id, bool force)
+{
+    std::unique_ptr<Plugin> plugin(load_plugin(id));
+    if (!plugin) return AR_XML;
+    const QString name = plugin->get_name();
+    auto *current = m_plugins.value(name);
+    if (current && (!force || current->get_dirname() != id)) return AR_EXISTS;
+    delete m_plugins.take(name);
+    m_plugins.insert(name, plugin.release());
+    return AR_SUCCESS;
+}
+
+void PluginDB::refreshInstalled(const QString &id)
+{
+    add_plugin_int(id, true);
+    emit plugins_changed();
+}
+
+std::shared_ptr<PluginEngineering::RunLease> PluginDB::pluginForRun(const QString &name, Plugin *metadata, QString *error)
+{
+    const Plugin *cached = get_plugin(name);
+    if (!cached) {
+        if (error) *error = tr("Plugin not found: %1").arg(name);
+        return {};
+    }
+    const QString id = cached->get_dirname();
+    auto lease = PluginEngineering::Deployment(Utility::DefinePrefsDir()).acquireRun(id, error);
+    if (!lease) return {};
+    const std::unique_ptr<Plugin> current(load_plugin(id));
+    if (!current || current->get_name() != name) {
+        if (error) *error = tr("The installed plugin changed: %1").arg(name);
+        return {};
+    }
+    *metadata = *current;
+    return lease;
+}
+
+bool PluginDB::remove_plugin(const QString &name, QString *error)
+{
+    const Plugin *plugin = m_plugins.value(name);
+    if (!plugin) return true;
+    const auto result = PluginEngineering::Deployment(Utility::DefinePrefsDir()).remove(plugin->get_dirname());
+    if (!result.ok()) {
+        if (error) *error = result.message;
         return false;
     }
-    foreach (QString filepath, filelist) {
-        if (name != filepath.split("/").at(0)) {
-            return false;
-        }
-    }
-    if (!filelist.contains(name + "/" + "plugin.xml")) {
-        return false;
-    }
+    delete m_plugins.take(name);
+    emit plugins_changed();
     return true;
 }
 
-
-void PluginDB::remove_plugin(const QString &name)
+QStringList PluginDB::remove_all_plugins()
 {
-    if (!m_plugins.contains(name)) {
-        return;
+    QStringList failures;
+    for (const QString &name : m_plugins.keys()) {
+        if (!remove_plugin(name)) failures.append(name);
     }
-
-    Plugin *p = m_plugins.take(name);
-    if (p != NULL) {
-        delete p;
-    }
-    Utility::removeDir(pluginsPath() + "/" + name);
-    emit plugins_changed();
-}
-
-void PluginDB::remove_all_plugins()
-{
-    Plugin *p;
-    foreach (QString k, m_plugins.keys()) {
-        p = m_plugins.take(k);
-        delete p;
-        Utility::removeDir(pluginsPath() + "/" + k);
-    }
-    m_plugins.clear();
-    emit plugins_changed();
+    return failures;
 }
 
 Plugin *PluginDB::get_plugin(const QString &name)
@@ -266,63 +329,24 @@ void PluginDB::set_engine_path(const QString &engine, const QString &path)
     ss.setPluginEnginePaths(m_engine_paths);
 }
 
-Plugin *PluginDB::load_plugin(const QString &name)
+Plugin *PluginDB::load_plugin(const QString &id)
 {
-    QString xmlpath = pluginsPath() + "/" + name + "/plugin.xml";
-    QFile file(xmlpath);
-
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        return NULL;
-    }
-
-    Plugin           *plugin = new Plugin();
-    QXmlStreamReader  reader(&file);
-    while (!reader.atEnd()) {
-        reader.readNext();
-        if (reader.isStartElement()) {
-            if (reader.name().compare(QLatin1String("name")) == 0) {
-                plugin->set_name(reader.readElementText());
-            } else if (reader.name().compare(QLatin1String("author")) == 0) {
-                plugin->set_author(reader.readElementText());
-            } else if (reader.name().compare(QLatin1String("description")) == 0) {
-                plugin->set_description(reader.readElementText());
-            } else if (reader.name().compare(QLatin1String("type")) == 0) {
-                plugin->set_type(reader.readElementText());
-            } else if (reader.name().compare(QLatin1String("engine")) == 0) {
-                plugin->set_engine(reader.readElementText());
-            } else if (reader.name().compare(QLatin1String("version")) == 0) {
-                plugin->set_version(reader.readElementText());
-            } else if (reader.name().compare(QLatin1String("oslist")) == 0) {
-                plugin->set_oslist(reader.readElementText());
-            } else if (reader.name().compare(QLatin1String("autostart")) == 0) {
-                plugin->set_autostart(reader.readElementText());
-            } else if (reader.name().compare(QLatin1String("autoclose")) == 0) {
-                plugin->set_autoclose(reader.readElementText());
-            }
-        }
-    }
-
-    // First look for a persistent custom user-specified
-    // icon in the plugin's preference folder. And then
-    // next look in the plugin folder itself for a dev
-    // supplied icon. Prefer svg versions to png versions
-    QStringList iconpaths;
-    iconpaths << pluginsPath() + "/../plugins_prefs/" + name + "/plugin.svg";
-    iconpaths << pluginsPath() + "/../plugins_prefs/" + name + "/plugin.png";
-    iconpaths << pluginsPath() + "/" + name + "/plugin.svg";
-    iconpaths << pluginsPath() + "/" + name + "/plugin.png";
-    foreach(QString ipath, iconpaths) {
-        QFileInfo iconinfo(ipath);
-        if (iconinfo.exists() && iconinfo.isFile() && iconinfo.isReadable()) {
-            plugin->set_iconpath(iconinfo.absoluteFilePath());
+    if (!PluginEngineering::validDirectoryName(id)) return nullptr;
+    const QString directory = QDir(pluginsPath()).filePath(id);
+    auto manifest = PluginEngineering::readManifest(directory);
+    if (!manifest.result.ok()) return nullptr;
+    auto plugin = std::make_unique<Plugin>(std::move(manifest.plugin));
+    plugin->set_dirname(id);
+    plugin->set_root_path(directory);
+    const QDir prefs(QDir(Utility::DefinePrefsDir()).filePath(QStringLiteral("plugins_prefs/") + id));
+    const QDir code(directory);
+    for (const QString &path : {prefs.filePath("plugin.svg"), prefs.filePath("plugin.png"),
+                                code.filePath("plugin.svg"), code.filePath("plugin.png")}) {
+        const QFileInfo info(path);
+        if (info.isFile() && info.isReadable()) {
+            plugin->set_iconpath(info.absoluteFilePath());
             break;
         }
     }
-
-    if (!plugin->isvalid()) {
-        delete plugin;
-        plugin = NULL;
-    }
-
-    return plugin;
+    return plugin.release();
 }

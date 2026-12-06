@@ -31,6 +31,8 @@
 // #include <QDebug>
 
 #include "PluginLogging/PluginRunLog.h"
+
+namespace PluginEngineering { class RunLease; }
 #include "Misc/TempFolder.h"
 #include "Misc/ValidationResult.h"
 #include "ResourceObjects/CSSResource.h"
@@ -112,6 +114,8 @@ private:
     std::unique_ptr<PluginLogging::RunLog> m_runLog;
     PluginLogging::Origin m_logOrigin = PluginLogging::Origin::Host;
     QString m_pluginVersion;
+    QString m_pluginId;
+    std::shared_ptr<PluginEngineering::RunLease> m_runLease;
     QString m_importStatus;
 
     MainWindow *m_mainWindow;
@@ -127,7 +131,6 @@ private:
     QString m_engine;
     QString m_pluginName;
     QString m_pluginPath;
-    QString m_pluginsFolder;
     QString m_bookRoot;
     QString m_pluginType;
     QString m_pluginAutoClose;

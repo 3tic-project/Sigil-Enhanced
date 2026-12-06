@@ -1470,6 +1470,20 @@ add_dependencies(chinese_conversion_markup_test sigil_opencc_data)
 add_test(NAME chinese_conversion_markup COMMAND chinese_conversion_markup_test)
 set_tests_properties(chinese_conversion_markup PROPERTIES TIMEOUT 60)
 
+add_executable(plugin_deployment_test
+    plugin_deployment_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/Misc/Plugin.cpp
+    ${CMAKE_SOURCE_DIR}/src/Misc/SafeArchiveExtractor.cpp
+    ${CMAKE_SOURCE_DIR}/src/PluginEngineering/PluginPackage.cpp
+    ${CMAKE_SOURCE_DIR}/src/PluginEngineering/PluginDeployment.cpp
+)
+target_include_directories(plugin_deployment_test PRIVATE
+    ${CMAKE_SOURCE_DIR}/src ${MINIZIP_INCLUDE_DIRS} ${ZLIB_INCLUDE_DIRS})
+target_link_libraries(plugin_deployment_test PRIVATE Qt6::Core ${MINIZIP_LIBRARIES})
+target_compile_features(plugin_deployment_test PRIVATE cxx_std_17)
+add_test(NAME plugin_deployment COMMAND plugin_deployment_test)
+set_tests_properties(plugin_deployment PROPERTIES TIMEOUT 45)
+
 add_executable(plugin_run_log_test
     plugin_run_log_test.cpp
     ${CMAKE_SOURCE_DIR}/src/PluginLogging/PluginRunLog.cpp
@@ -1671,6 +1685,11 @@ if(APPLE AND CMAKE_GENERATOR STREQUAL "Ninja" AND CMAKE_BUILD_TYPE STREQUAL "Deb
                 ${CMAKE_BINARY_DIR}
     )
     set_tests_properties(plugin_package_update_integration PROPERTIES TIMEOUT 90 RUN_SERIAL TRUE)
+    add_test(NAME plugin_deployment_integration
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/run_plugin_deployment_integration.py
+                ${CMAKE_BINARY_DIR}
+    )
+    set_tests_properties(plugin_deployment_integration PROPERTIES TIMEOUT 90 RUN_SERIAL TRUE)
     add_test(NAME plugin_session_package_integration
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/run_plugin_session_package_integration.py
                 ${CMAKE_BINARY_DIR}

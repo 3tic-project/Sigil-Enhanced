@@ -56,6 +56,11 @@ choice, and ten quick-launch assignments in `SettingsStore`.
 Legacy runs are included in **Plugins → Plugin Logs**. For the history view,
 stream handling and retention, see [Plugin Logs](LivePythonPluginAPI.md#plugin-logs).
 
+Plugin ZIPs installed through Manage Plugins use the staged installer. Sigil
+keeps replaced versions and their preferences in the profile. Restore them from
+**Plugins → Plugin Version History…**.
+[Build, deploy and restore plugins](LivePythonPluginAPI.md#build-deploy-and-restore-plugins)
+
 ## Host lifecycle
 
 `MainWindow::runPlugin()` constructs a stack-scoped `PluginRunner` and calls its

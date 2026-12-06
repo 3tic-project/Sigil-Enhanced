@@ -92,6 +92,7 @@
 #include "Dialogs/MetaEditor.h"
 #include "Dialogs/PluginRunner.h"
 #include "Dialogs/PluginLogsDialog.h"
+#include "Dialogs/PluginDeploymentDialog.h"
 #include "Dialogs/Preferences.h"
 #include "Dialogs/RegexWorkbenchDialog.h"
 #include "Dialogs/RepoLog.h"
@@ -373,6 +374,17 @@ MainWindow::MainWindow(const QString &openfilepath,
         dialog->show();
         dialog->raise();
         dialog->activateWindow();
+    });
+    auto *buildPlugin = ui.menuPlugins->addAction(tr("Build Plugin ZIP…"));
+    buildPlugin->setObjectName(QStringLiteral("actionBuildPluginZip"));
+    connect(buildPlugin, &QAction::triggered, this, [this]() { PluginDeploymentDialog::BuildZip(this); });
+    auto *pluginVersions = ui.menuPlugins->addAction(tr("Plugin Version History…"));
+    pluginVersions->setObjectName(QStringLiteral("actionPluginVersionHistory"));
+    connect(pluginVersions, &QAction::triggered, this, [this]() {
+        auto *dialog = findChild<PluginDeploymentDialog *>();
+        if (!dialog) dialog = new PluginDeploymentDialog(this);
+        dialog->show();
+        dialog->raise();
     });
     // Telling Qt to delete this window
     // from memory when it is closed
@@ -1874,21 +1886,19 @@ bool MainWindow::ExecutePluginByName(const QString &plugin_name, bool wait_for_c
                                      QString *error)
 {
     SettingsStore settings;
-    Plugin *plugin = PluginDB::instance().get_plugin(plugin_name);
-    if (!plugin) {
-        if (error) *error = tr("Plugin not found: %1").arg(plugin_name);
-        return false;
-    }
-    const QString declared_mode = plugin->get_declared_runtime() == Plugin::LiveRuntime
+    Plugin plugin;
+    const auto lease = PluginDB::instance().pluginForRun(plugin_name, &plugin, error);
+    if (!lease) return false;
+    const QString declared_mode = plugin.get_declared_runtime() == Plugin::LiveRuntime
         ? QStringLiteral("live") : QStringLiteral("legacy");
     const QString runtime_mode = settings.pluginRuntimeModes().value(plugin_name, declared_mode);
     if (runtime_mode == QStringLiteral("live")) {
         if (wait_for_completion) {
             QString status;
             return m_PluginSessionManager->RunPluginAndWait(
-                *plugin, &status, plugin_type, validation_error_count, error);
+                plugin, &status, plugin_type, validation_error_count, error);
         }
-        return m_PluginSessionManager->StartPlugin(*plugin, error, origin);
+        return m_PluginSessionManager->StartPlugin(plugin, error, origin);
     }
 
     PluginRunner runner(m_TabManager, this);

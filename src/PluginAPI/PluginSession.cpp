@@ -734,6 +734,18 @@ bool PluginSession::Start(QString *error, PluginLogging::Origin origin,
         : (m_Plugin.get_root_path().isEmpty()
                ? PluginDB::pluginsPath() + QLatin1Char('/') + m_Plugin.get_dirname()
                : m_Plugin.get_root_path());
+    if (!snippet && QDir(plugin_dir).absolutePath() ==
+        QDir(PluginDB::pluginsPath()).absoluteFilePath(m_Plugin.get_dirname())) {
+        QString message;
+        m_RunLease = PluginEngineering::Deployment(Utility::DefinePrefsDir())
+            .acquireRun(m_Plugin.get_dirname(), &message);
+        if (!m_RunLease) return failStart(message);
+        const auto installed = PluginEngineering::readTree(plugin_dir, PluginEngineering::TreeKind::InstalledCode);
+        if (installed.result.ok()) {
+            m_RunLog->event(QStringLiteral("deployment_identity"),
+                            {{"plugin_id", m_Plugin.get_dirname()}, {"source_digest", installed.digest}});
+        }
+    }
     const QString entry_path = snippet ? m_SnippetPath : (plugin_dir + QStringLiteral("/plugin.py"));
     if (!QFileInfo::exists(launcher) || !QFileInfo::exists(entry_path)) {
         return failStart(snippet

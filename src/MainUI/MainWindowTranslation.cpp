@@ -9,6 +9,7 @@
 #include "Agent/Persistence/AgentSettings.h"
 #include "Agent/UI/AgentDock.h"
 #include "Agent/Tools/TranslationTools.h"
+#include "Agent/Tools/PluginDeploymentTools.h"
 #include "BookManipulation/Book.h"
 #include "BookManipulation/FolderKeeper.h"
 #include "BookManipulation/XmlWellFormed.h"
@@ -136,6 +137,7 @@ void MainWindow::CreateAgentTranslation()
         }
     });
     m_AgentController->setExtraTools([this, controller](SigilAgent::ToolRegistry *registry) {
+        SigilAgent::registerPluginDeploymentTools(registry);
         SigilAgent::registerTranslationTools(registry, controller, [this, controller]() {
             const QString session = m_AgentController->session()->id();
             const auto turns = m_AgentController->session()->eventsOf(SigilAgent::AgentEventType::UserMessage);

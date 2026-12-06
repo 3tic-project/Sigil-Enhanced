@@ -1,5 +1,4 @@
 #include <QMessageBox>
-#include <QFileInfo>
 
 #include "PluginWidget.h"
 #include "Misc/PluginDB.h"
@@ -24,38 +23,38 @@ void PluginWidget::removeSelectedPlugins() {
     QList<QTableWidgetItem*> itemlist = ui.pluginTable->selectedItems();
     ui.pluginTable->setSortingEnabled(false);
 
-    // now get current settings of the toolbar plugin assignments
     QStringList vals;
-    foreach(QComboBox * cb, m_qlcbxs) {
-        vals.append(cb->currentText());
+    for (auto *combo : m_qlcbxs) vals.append(combo->currentText());
+    QStringList names;
+    for (auto *item : itemlist) {
+        const QString name = ui.pluginTable->item(ui.pluginTable->row(item), NameField)->text();
+        if (!names.contains(name)) names.append(name);
     }
-
-    PluginDB& pdb = PluginDB::instance();
-    int column_count = ui.pluginTable->columnCount();
-    for (int i = 0; i < itemlist.size(); i += column_count) {
-        QTableWidgetItem* item = itemlist.at(i);
-        int row = ui.pluginTable->row(item);
-        QString pluginname = ui.pluginTable->item(row, PluginWidget::NameField)->text();
-        m_RuntimeModes.remove(pluginname);
+    QStringList failed;
+    PluginDB &db = PluginDB::instance();
+    for (const QString &name : names) {
+        if (!db.remove_plugin(name)) {
+            failed.append(name);
+            continue;
+        }
+        m_RuntimeModes.remove(name);
         m_isDirty = true;
-        ui.pluginTable->removeRow(row);
-        pdb.remove_plugin(pluginname);
-
-        // all 10 have the identical lists
-        // so remove the same item from each list
-        int item_to_remove = ui.comboBox->findText(pluginname);
-        if (item_to_remove > -1) {
-            foreach(QComboBox * cb, m_qlcbxs) {
-                cb->removeItem(item_to_remove);
+        for (int row = 0; row < ui.pluginTable->rowCount(); ++row) {
+            if (ui.pluginTable->item(row, NameField)->text() == name) {
+                ui.pluginTable->removeRow(row);
+                break;
             }
         }
-        int start_i = 0;
-        int search_index = vals.indexOf(pluginname, start_i);
-        while (search_index > -1) {
-            vals[search_index].clear();
-            start_i = search_index + 1;
-            search_index = vals.indexOf(pluginname, start_i);
+        for (auto *combo : m_qlcbxs) {
+            const int index = combo->findText(name);
+            if (index >= 0) combo->removeItem(index);
         }
+        for (QString &value : vals) {
+            if (value == name) value.clear();
+        }
+    }
+    if (!failed.isEmpty()) {
+        Utility::DisplayStdWarningDialog(tr("Could not remove these plugins: %1").arg(failed.join(QStringLiteral(", "))));
     }
 
     // now put back their current assigned plugins
@@ -72,39 +71,17 @@ void PluginWidget::removeSelectedPlugins() {
 //----------------------------------------------------------
 
 //---------------- modified: reInstallPlugin ---------------
-void PluginWidget::reInstallPlugin(QString zippath)
+void PluginWidget::reInstallPlugin(const QString &zippath, const QString &expectedDigest)
 {
-    QFileInfo zipinfo(zippath);
-    QString pluginname = zipinfo.baseName();
-    // strip off any versioning present in zip name after first "_" to get internal folder name
-    int version_index = pluginname.indexOf("_");
-    if (version_index > -1) {
-        pluginname.truncate(version_index);
-    }
-
-    PluginDB& pdb = PluginDB::instance();
-    PluginDB::AddResult ar = pdb.add_plugin(zippath, true);
-    switch (ar) {
-    case PluginDB::AR_XML:
-        Utility::DisplayStdWarningDialog(tr("Error: Plugin plugin.xml is invalid or not supported on your operating system."));
-        return;
-    case PluginDB::AR_UNZIP:
-        Utility::DisplayStdWarningDialog(tr("Error: Plugin Could Not be Unzipped."));
-        return;
-    case PluginDB::AR_INVALID:
-        Utility::DisplayStdWarningDialog(tr("Error: Plugin not a valid Sigil plugin."));
-        return;
-    case PluginDB::AR_EXISTS:
-        return;
-    case PluginDB::AR_SUCCESS:
-        break;
-    }
-
-    Plugin* p = pdb.get_plugin(pluginname);
-
-    if (p == NULL) {
+    QString pluginname, error;
+    PluginDB &pdb = PluginDB::instance();
+    const auto result = pdb.add_plugin(zippath, true, &pluginname, &error, expectedDigest);
+    if (result != PluginDB::AR_SUCCESS) {
+        Utility::DisplayStdWarningDialog(error);
         return;
     }
+    auto *p = pdb.get_plugin(pluginname);
+    if (!p) return;
 
     QList<QTableWidgetItem*> items = ui.pluginTable->findItems(pluginname, Qt::MatchExactly);
     foreach(QTableWidgetItem * item, items) {

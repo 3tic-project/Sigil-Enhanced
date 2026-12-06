@@ -25,6 +25,10 @@
 #define PLUGINDB_H
 
 #include <QHash>
+#include <QObject>
+
+#include "PluginEngineering/PluginDeployment.h"
+#include "PluginLogging/PluginRunLog.h"
 
 class QString;
 class Plugin;
@@ -50,13 +54,30 @@ public:
         AR_EXISTS,
         AR_UNZIP,
         AR_INVALID,
-        AR_XML
+        AR_XML,
+        AR_BUSY,
+        AR_DEPLOYMENT
     };
 
     void load_plugins_from_disk(bool force=false);
-    PluginDB::AddResult add_plugin(const QString &path, bool force=false);
-    void remove_plugin(const QString &name);
-    void remove_all_plugins();
+    PluginDB::AddResult add_plugin(const QString &path, bool force=false, QString *installedName=nullptr,
+                                  QString *error=nullptr,
+                                  std::optional<QString> expectedInstalled=std::nullopt,
+                                  QString *installedDigest=nullptr);
+    static PluginEngineering::Result buildArtifact(const QString &source, const QStringList &selected,
+                                                   const QString &origin,
+                                                   PluginLogging::Origin launchOrigin,
+                                                   const QString &expectedSourceDigest = {});
+    PluginEngineering::Result installArtifact(const QString &artifactDigest, const QString &expectedInstalled);
+    PluginEngineering::Result rollbackPlugin(const QString &pluginId, const QString &versionId,
+                                             const QString &expectedInstalled,
+                                             PluginLogging::Origin origin = PluginLogging::Origin::Host);
+    PluginEngineering::Result pluginVersions(const QString &pluginId) const;
+    static QString apiFingerprint();
+    std::shared_ptr<PluginEngineering::RunLease> pluginForRun(const QString &name, Plugin *metadata,
+                                                             QString *error);
+    bool remove_plugin(const QString &name, QString *error = nullptr);
+    QStringList remove_all_plugins();
 
     Plugin *get_plugin(const QString &name);
     QHash<QString, Plugin *> all_plugins();
@@ -78,7 +99,7 @@ private:
 
 
     PluginDB::AddResult add_plugin_int(const QString &path, bool force=false);
-    bool verify_plugin_zip(const QString &path, const QString &name);
+    void refreshInstalled(const QString &id);
     Plugin *load_plugin(const QString &name);
 
     QHash<QString, Plugin *> m_plugins;

@@ -139,29 +139,29 @@ QStringList PluginRunner::SupportedEngines()
 
 int PluginRunner::exec(const QString &name)
 {
-    QHash <QString, QStringList> plugininfo;
-    Plugin *plugin;
+    Plugin plugin;
     SettingsStore settings;
     QString launcher_root;
 
     m_ready = false;
 
-    plugin = PluginDB::instance().get_plugin(name);
-    if (plugin == NULL) {
-        Utility::DisplayStdErrorDialog(tr("Error: A plugin by that name does not exist"));
+    QString error;
+    m_runLease = PluginDB::instance().pluginForRun(name, &plugin, &error);
+    if (!m_runLease) {
+        Utility::DisplayStdErrorDialog(error);
         reject();
         return QDialog::Rejected;
     }
 
     m_pluginName = name;
-    m_pluginVersion = plugin->get_version();
+    m_pluginVersion = plugin.get_version();
+    m_pluginId = plugin.get_dirname();
 
     // set up paths and things for the plugin and interpreter
-    m_pluginsFolder = PluginDB::pluginsPath();
-    m_pluginType = plugin->get_type();
-    m_pluginAutoClose = plugin->get_autoclose();
+    m_pluginType = plugin.get_type();
+    m_pluginAutoClose = plugin.get_autoclose();
 
-    m_engine = plugin->get_engine();
+    m_engine = plugin.get_engine();
     // Use the bundled interpreter if user requested it (and plugin supports it)
     QString bundled_interp_path = PluginDB::buildBundledInterpPath();
     if (m_engine.contains("python3.4") && settings.useBundledInterp() && !bundled_interp_path.isEmpty()) {
@@ -191,7 +191,7 @@ int PluginRunner::exec(const QString &name)
     // Note: Keep SupportedEngines() in sync with the engine calling code here.
     if ( m_engine.contains("python3.4") ) {
         m_launcherPath = launcher_root + "/python/launcher.py";
-        m_pluginPath = m_pluginsFolder + "/" + m_pluginName + "/" + "plugin.py";
+        m_pluginPath = QDir(plugin.get_root_path()).filePath(QStringLiteral("plugin.py"));
         if (!QFileInfo(m_launcherPath).exists()) {
             Utility::DisplayStdErrorDialog(tr("Installation Error: plugin launcher") +
                                            " " + m_launcherPath + " " + tr("does not exist"));
@@ -216,7 +216,7 @@ int PluginRunner::exec(const QString &name)
 
 
     // autostart
-    if (plugin->get_autostart() == "true") {
+    if (plugin.get_autostart() == "true") {
         ui.startButton->setVisible(false);
         if (m_pluginAutoClose == "true") {
             ui.showButton->setEnabled(true);
@@ -445,10 +445,13 @@ void PluginRunner::startPlugin()
     env.insert(QStringLiteral("SIGIL_LOG_LEGACY_STDERR"), QStringLiteral("1"));
     m_process.setProcessEnvironment(env);
     m_importStatus.clear();
+    QJsonObject fields{{QStringLiteral("plugin_type"), m_pluginType}, {QStringLiteral("plugin_id"), m_pluginId}};
+    const auto installed = PluginEngineering::readTree(QFileInfo(m_pluginPath).absolutePath(),
+                                                        PluginEngineering::TreeKind::InstalledCode);
+    if (installed.result.ok()) fields.insert(QStringLiteral("source_digest"), installed.digest);
     m_runLog = std::make_unique<PluginLogging::RunLog>(
         PluginLogging::Store::application(Utility::DefinePrefsDir()),
-        m_pluginName, m_pluginVersion, QStringLiteral("legacy-v1"), m_logOrigin,
-        QJsonObject{{QStringLiteral("plugin_type"), m_pluginType}});
+        m_pluginName, m_pluginVersion, QStringLiteral("legacy-v1"), m_logOrigin, fields);
     m_process.start(executable, args);
     ui.statusLbl->setText(tr("Status: running"));
 

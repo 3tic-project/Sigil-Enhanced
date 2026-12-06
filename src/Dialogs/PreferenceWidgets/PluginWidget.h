@@ -75,7 +75,7 @@ private:
     QStringList m_OriPluginMap; // modified: RefreshToolBarPlugins
     QHash<QString, QString> m_RuntimeModes;
     //---------------- modified: PluginWidgetExt ---------------
-    void reInstallPlugin(QString zippath); // modified: reInstallPlugin
+    void reInstallPlugin(const QString &zippath, const QString &expectedDigest); // modified: reInstallPlugin
     void removeSelectedPlugins(); // modified: removeSelectedPlugins
     void addNewPluginAssignment(QString pluginname); // modified: addNewPluginAssignment
     //----------------------------------------------------------

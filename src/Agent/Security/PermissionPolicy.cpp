@@ -11,6 +11,13 @@ namespace SigilAgent
 
 PermissionAction PermissionPolicy::evaluate(AgentMode mode, const AgentToolDescriptor &tool) const
 {
+    if (tool.name == QLatin1String("plugin.package.build")
+        || tool.name == QLatin1String("plugin.install")
+        || tool.name == QLatin1String("plugin.update")
+        || tool.name == QLatin1String("plugin.version.rollback")) {
+        return mode == AgentMode::Edit || mode == AgentMode::Auto
+            ? PermissionAction::Allow : PermissionAction::Deny;
+    }
     if ((tool.name == QLatin1String("proof.decide")
          || tool.name == QLatin1String("proof.configure"))
         && mode != AgentMode::Edit) {

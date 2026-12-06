@@ -63,6 +63,10 @@ QString formatEvents(const QList<QJsonObject> &events, bool clipped)
                       .arg(fields.value(QStringLiteral("recovery_error_count")).toInt());
         } else if (type == QLatin1String("finished")) {
             text += fields.value(QStringLiteral("status")).toString() + QLatin1Char('\n');
+            const QString deploymentCode = fields.value(QStringLiteral("code")).toString();
+            if (!deploymentCode.isEmpty()) text += deploymentCode + QLatin1Char('\n');
+            const QString deploymentVersion = fields.value(QStringLiteral("version")).toString();
+            if (!deploymentVersion.isEmpty()) text += PluginLogsDialog::tr("Plugin version %1\n").arg(deploymentVersion);
             const int omittedRpc = fields.value(QStringLiteral("omitted_rpc_events")).toInt();
             const int omittedRecovery = fields.value(QStringLiteral("omitted_recovery_events")).toInt();
             if (omittedRpc || omittedRecovery) {
