@@ -48,12 +48,118 @@ QStringList toolSchemaNames(const QJsonArray &schemas)
     return names;
 }
 
+void testInteractionContinuation()
+{
+    using namespace SigilAgent;
+    MemoryBookWorkspace workspace = MemoryBookWorkspace::samplePhysicsBook();
+    AgentController controller;
+    Require(controller.setWorkspace(&workspace), "Could not initialize a test workspace");
+    Require(!controller.tools()->find("interaction.selection.request"), "Headless tools exposed GUI input");
+    Require(controller.setInteractiveToolsEnabled(true), "Could not enable interaction tools");
+    auto provider = std::make_unique<MockModelProvider>();
+    auto *model = provider.get();
+    const ModelTurn request = {{}, {}, QStringLiteral("Select a sample"),
+        {{QStringLiteral("pick"), QStringLiteral("interaction_selection_request"),
+            QStringLiteral(R"({"prompt":"Choose a sample","surface":"text_ranges","max_items":2})")},
+         {QStringLiteral("summary"), QStringLiteral("book_summary"), QStringLiteral("{}")}}};
+    const ModelTurn finish = {{}, {}, QStringLiteral("Sample received")};
+    provider->addTurn(request);
+    provider->addTurn(finish);
+    provider->addTurn(request);
+    provider->addTurn(request);
+    provider->addTurn(request);
+    provider->addTurn(request);
+    provider->addTurn(finish);
+    Require(controller.setProvider(std::move(provider)), "Could not install mock provider");
+
+    auto result = controller.send(QStringLiteral("Collect one sample"), {});
+    Require(result.state == AgentRunState::WaitingUserInput && model->requestCount() == 1,
+            "The runner must return control without polling or requesting another model turn");
+    Require(controller.isRunning()
+                && controller.session()->eventsOf(AgentEventType::ToolCompleted).isEmpty(),
+            "Tools later in the same batch ran during the wait");
+    const QJsonObject pending = controller.runner()->pendingInteraction();
+    const QString id = pending.value("request_id").toString();
+    Require(!id.isEmpty() && pending.value("tool_call_id") == QLatin1String("pick"),
+            "The request did not keep its original tool ID");
+
+    ToolResult response = ToolResult::success({{"kind", "text_ranges"}});
+    const QString text = QString(511, QLatin1Char('a')) + QStringLiteral("𠮷中");
+    response.interactionItems = QJsonArray{QJsonObject{{"kind", "text_range"}, {"raw_xhtml", text}}};
+    controller.resolveInteraction(QStringLiteral("wrong-request-id"), response);
+    Require(controller.runner()->state() == AgentRunState::WaitingUserInput && model->requestCount() == 1,
+            "A stale request ID resumed another interaction");
+    result = controller.resolveInteraction(id, response);
+    Require(result.state == AgentRunState::Completed && model->requestCount() == 2
+                && result.toolNames == QStringList{"interaction.selection.request", "book.summary"},
+            "The original batch did not finish after confirmation");
+    const auto outcomes = controller.session()->eventsOf(AgentEventType::ToolCompleted);
+    Require(outcomes.size() == 2 && outcomes.first().payload.value("tool_call_id") == QLatin1String("pick")
+                && outcomes.last().payload.value("tool_call_id") == QLatin1String("summary"),
+            "Expected exactly one ordered result for each tool call");
+    QStringList toolIds;
+    for (const ChatMessage &message : model->lastRequest().messages) {
+        if (message.role == QLatin1String("tool")) toolIds.append(message.toolCallId);
+    }
+    Require(toolIds == QStringList{"pick", "summary"}
+                && controller.session()->eventsOf(AgentEventType::UserMessage).size() == 1,
+            "Continuation did not preserve provider tool-message framing");
+    controller.resolveInteraction(id, response);
+    Require(model->requestCount() == 2, "A duplicate response replayed the model turn");
+    const QString selection = outcomes.first().payload.value("data").toObject().value("selection_id").toString();
+    auto *context = controller.tools()->find("interaction.context.get");
+    const auto first = context->execute({{"selection_id", selection}}).data.value("item").toObject();
+    const auto remainder = context->execute({{"selection_id", selection}, {"offset_utf16", 511}});
+    Require(first.value("next_offset_utf16").toInt() == 511 && remainder.ok
+                && remainder.data.value("item").toObject().value("raw_xhtml") == QStringLiteral("𠮷中")
+                && !context->execute({{"selection_id", selection}, {"offset_utf16", 512}}).ok,
+            "A stored sample was not paged at valid UTF-16 boundaries");
+
+    Require(controller.send(QStringLiteral("Collect then stop"), {}).state == AgentRunState::WaitingUserInput,
+            "Stop test did not reach the waiting state");
+    controller.stop();
+    Require(!controller.isRunning() && controller.runner()->state() == AgentRunState::Cancelled
+                && model->requestCount() == 3 && controller.runner()->pendingInteraction().isEmpty(),
+            "Stop did not promptly cancel the pending turn");
+    const auto failed = controller.session()->eventsOf(AgentEventType::ToolFailed);
+    Require(failed.size() == 2 && failed.first().payload.value("code") == QLatin1String("INTERACTION_CANCELLED")
+                && failed.last().payload.value("tool_call_id") == QLatin1String("summary"),
+            "Stop did not close each skipped tool call exactly once");
+
+    Require(controller.send(QStringLiteral("Collect then switch books"), {}).state == AgentRunState::WaitingUserInput,
+            "Target test did not wait");
+    const QString oldRequest = controller.runner()->pendingInteraction().value("request_id").toString();
+    workspace.resetBookSession();
+    Require(controller.resolveInteraction(oldRequest, response).state == AgentRunState::Failed
+                && model->requestCount() == 4 && controller.runner()->pendingInteraction().isEmpty()
+                && context->execute({{"selection_id", selection}}).code == QLatin1String("TARGET_CLOSED"),
+            "A response or snapshot crossed a book-session boundary");
+
+    Require(controller.send(QStringLiteral("Collect then clear session"), {}).state == AgentRunState::WaitingUserInput,
+            "Session reset test did not wait");
+    const QString oldSession = controller.session()->id();
+    controller.newSession();
+    Require(controller.session()->id() != oldSession && !controller.isRunning() && model->requestCount() == 5,
+            "New Session left a pending request active");
+
+    Require(workspace.beginTransaction(QStringLiteral("Uncommitted")).ok, "Test transaction did not open");
+    result = controller.send(QStringLiteral("Attempt to wait during a transaction"), {});
+    Require(result.state == AgentRunState::Completed && model->requestCount() == 7
+                && controller.session()->eventsOf(AgentEventType::InteractionRequested).isEmpty()
+                && controller.session()->eventsOf(AgentEventType::ToolFailed).first().payload.value("code")
+                    == QLatin1String("TRANSACTION_OPEN"),
+            "The runner held an open transaction while waiting for user input");
+    workspace.rollbackTransaction();
+}
+
 } // namespace
 
 int main(int argc, char **argv)
 {
     QCoreApplication application(argc, argv);
     using namespace SigilAgent;
+
+    testInteractionContinuation();
 
     const QString edit_system_prompt = PromptAssembler().systemPrompt(AgentMode::Edit);
     Require(edit_system_prompt.contains(QStringLiteral("resource_outcomes"))

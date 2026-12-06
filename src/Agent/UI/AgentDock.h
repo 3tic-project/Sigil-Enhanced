@@ -10,6 +10,7 @@
 
 #include <QDockWidget>
 #include <QHash>
+#include <QPointer>
 
 #include "Agent/AgentTypes.h"
 #include "Agent/Model/AgentProviderPreset.h"
@@ -17,6 +18,7 @@
 
 class QComboBox;
 class QButtonGroup;
+class QFileDialog;
 class QLabel;
 class QPlainTextEdit;
 class QProgressBar;
@@ -60,12 +62,16 @@ public:
     void setLocationSource(const AgentLocationSource *source);
     void appendEvent(const AgentEvent &event);
     void resetTranscript();
+    void recordInteractionSample(const QString &requestId, const QJsonObject &sample);
+    void setInteractionHint(const QString &requestId, const QString &message);
 
     QString composerText() const;
     QStringList contextHandles() const;
 
 signals:
     void eventObserved(const SigilAgent::AgentEvent &event);
+    void interactionSampleRequested(const QString &requestId, const QString &label);
+    void interactionSubmitted(const QString &requestId, const QJsonObject &response);
     void sendRequested(const QString &text, const QStringList &handles);
     void stopRequested();
     void backgroundTaskControlRequested(const QString &action);
@@ -110,6 +116,9 @@ private:
     void followTranscriptLayout();
     void beginUserTurn();
     void beginModelStep();
+    void showInteraction(const QJsonObject &request);
+    void clearInteraction();
+    void openInteractionPathPicker(const QString &requestId, const QString &mode);
     void settleApproval(const QString &toolCallId, bool approved);
     void queueAssistantDelta(const QString &kind, const QString &text);
     void flushAssistantDeltas();
@@ -188,6 +197,10 @@ private:
     QString m_pendingAnswerText;
     quint64 m_streamRenderBatches = 0;
     QHash<QString, QWidget *> m_approvalCards;
+    QPointer<QWidget> m_interactionCard;
+    QPointer<QFileDialog> m_interactionPicker;
+    QJsonObject m_activeInteraction;
+    QJsonArray m_interactionSamples;
     QHash<QString, QJsonObject> m_reviewedPlans;
     QHash<QString, QPushButton *> m_taskRestoreButtons;
     QWidget *m_currentThinking = nullptr;

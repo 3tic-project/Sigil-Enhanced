@@ -47,8 +47,28 @@ QString formatEvents(const QList<QJsonObject> &events, bool clipped)
         if (type == QLatin1String("output_truncated")) {
             text += PluginLogsDialog::tr("%1 output bytes omitted.\n")
                         .arg(fields.value(QStringLiteral("dropped_bytes")).toInteger());
+        } else if (type == QLatin1String("rpc_completed") || type == QLatin1String("rpc_failed")) {
+            text += PluginLogsDialog::tr("%1 · %2 ms · %3 response bytes")
+                .arg(fields.value(QStringLiteral("method")).toString())
+                .arg(fields.value(QStringLiteral("duration_ms")).toInteger())
+                .arg(fields.value(QStringLiteral("response_bytes")).toInteger());
+            if (fields.contains(QStringLiteral("code"))) {
+                text += PluginLogsDialog::tr(" · error %1").arg(fields.value(QStringLiteral("code")).toInt());
+            }
+            text += QLatin1Char('\n');
+        } else if (type == QLatin1String("transaction_recovery")) {
+            text += fields.value(QStringLiteral("recovered")).toBool()
+                ? PluginLogsDialog::tr("Applied changes were rolled back.\n")
+                : PluginLogsDialog::tr("Rollback reported %1 errors.\n")
+                      .arg(fields.value(QStringLiteral("recovery_error_count")).toInt());
         } else if (type == QLatin1String("finished")) {
             text += fields.value(QStringLiteral("status")).toString() + QLatin1Char('\n');
+            const int omittedRpc = fields.value(QStringLiteral("omitted_rpc_events")).toInt();
+            const int omittedRecovery = fields.value(QStringLiteral("omitted_recovery_events")).toInt();
+            if (omittedRpc || omittedRecovery) {
+                text += PluginLogsDialog::tr("%1 RPC events and %2 recovery events omitted.\n")
+                            .arg(omittedRpc).arg(omittedRecovery);
+            }
             if (fields.contains(QStringLiteral("exit_code"))) {
                 text += PluginLogsDialog::tr("Exit code: %1\n")
                             .arg(fields.value(QStringLiteral("exit_code")).toInt());

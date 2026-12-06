@@ -135,6 +135,7 @@ private:
 
     void Dispatch(const QJsonObject &request);
     void Respond(const QJsonValue &id, const QJsonValue &result);
+    void TraceRpc(const QJsonValue &id, qsizetype bytes, int code = 0);
     void RespondError(const QJsonValue &id, int code, const QString &message,
                       const QJsonValue &data = QJsonValue());
     void Notify(const QString &method, QJsonObject params = QJsonObject());
@@ -219,6 +220,16 @@ private:
     bool m_StoppingProcess = false;
     bool m_ObservedExit = false;
     bool m_UnexpectedCrash = false;
+    struct RpcTrace {
+        QString method;
+        QElapsedTimer clock;
+    };
+    const RpcTrace *m_ActiveRpc = nullptr;
+    int m_LoggedRpcCount = 0;
+    int m_LoggedPriorityRpcCount = 0;
+    int m_LoggedRecoveryCount = 0;
+    int m_OmittedRecoveryCount = 0;
+    int m_OmittedRpcCount = 0;
 };
 
 #endif // PLUGINSESSION_H

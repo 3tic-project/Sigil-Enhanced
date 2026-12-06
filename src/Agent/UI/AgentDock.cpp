@@ -17,6 +17,7 @@
 #include <QCursor>
 #include <QDateTime>
 #include <QDialog>
+#include <QFileDialog>
 #include <QEvent>
 #include <QFrame>
 #include <QGuiApplication>
@@ -26,6 +27,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QListWidget>
+#include <QLineEdit>
 #include <QMenu>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -448,7 +450,8 @@ void AgentDock::setProviderConfiguration(const AgentProviderReadiness &readiness
 
 void AgentDock::setRunState(AgentRunState state)
 {
-    m_runState->setText(runStateName(state));
+    const bool waiting = state == AgentRunState::WaitingUserInput;
+    m_runState->setText(waiting ? tr("Waiting for your input") : runStateName(state));
     const bool running = state != AgentRunState::Idle
         && state != AgentRunState::Completed
         && state != AgentRunState::Cancelled
@@ -456,7 +459,7 @@ void AgentDock::setRunState(AgentRunState state)
     m_runActive = running;
     m_sendButton->setEnabled(!running);
     m_stopButton->setEnabled(running || m_backgroundTaskActive);
-    m_newSessionButton->setEnabled(!running);
+    m_newSessionButton->setEnabled(!running || waiting);
     m_modeCombo->setEnabled(!running);
     refreshRetryState();
     refreshTaskRestoreState();
@@ -1489,6 +1492,7 @@ void AgentDock::resetTranscript()
     setBackgroundTaskStatus({});
     discardAssistantDeltas();
     closePlanComparisons();
+    clearInteraction();
     m_streamRenderBatches = 0;
     if (m_transcript) {
         m_transcript->setProperty(
@@ -2366,6 +2370,183 @@ QString AgentDock::failedCommitBody(const QJsonObject &payload) const
     return lines.join(QLatin1Char('\n'));
 }
 
+void AgentDock::showInteraction(const QJsonObject &request)
+{
+    clearInteraction();
+    m_activeInteraction = request;
+    const QString id = request.value("request_id").toString();
+    const QString kind = request.value("kind").toString();
+    auto *card = new QFrame(m_transcriptContents);
+    card->setObjectName(QStringLiteral("agentInteractionCard"));
+    m_interactionCard = card;
+    auto *layout = new QVBoxLayout(card);
+    auto *prompt = new QLabel(request.value("prompt").toString(), card);
+    prompt->setTextFormat(Qt::PlainText);
+    prompt->setWordWrap(true);
+    layout->addWidget(prompt);
+    auto *status = new QLabel(card);
+    status->setObjectName(QStringLiteral("agentInteractionStatus"));
+    status->setTextFormat(Qt::PlainText);
+    status->setWordWrap(true);
+    layout->addWidget(status);
+
+    auto *actions = new QHBoxLayout;
+    auto *confirm = new QPushButton(tr("Confirm"), card);
+    confirm->setObjectName(QStringLiteral("agentInteractionConfirm"));
+    auto *cancel = new QPushButton(tr("Cancel request"), card);
+    cancel->setObjectName(QStringLiteral("agentInteractionCancel"));
+    actions->addWidget(confirm);
+    actions->addWidget(cancel);
+    connect(cancel, &QPushButton::clicked, this, [this, id]() {
+        emit interactionSubmitted(id, {{"cancelled", true}});
+    });
+
+    if (kind == QLatin1String("text_ranges")) {
+        const int minimum = request.value("min_items").toInt();
+        const int maximum = request.value("max_items").toInt();
+        status->setText(tr("Select text in Code View and add %1–%2 samples.").arg(minimum).arg(maximum));
+        auto *list = new QListWidget(card);
+        list->setObjectName(QStringLiteral("agentInteractionSamples"));
+        list->setMaximumHeight(130);
+        layout->addWidget(list);
+        auto *label = new QLineEdit(card);
+        label->setObjectName(QStringLiteral("agentInteractionLabel"));
+        label->setMaxLength(80);
+        label->setPlaceholderText(tr("Sample label (optional)"));
+        layout->addWidget(label);
+        auto *sampleActions = new QHBoxLayout;
+        auto *add = new QPushButton(tr("Add current selection"), card);
+        add->setObjectName(QStringLiteral("agentInteractionAdd"));
+        auto *remove = new QPushButton(tr("Remove sample"), card);
+        sampleActions->addWidget(add);
+        sampleActions->addWidget(remove);
+        layout->addLayout(sampleActions);
+        connect(add, &QPushButton::clicked, this, [this, label, id]() {
+            emit interactionSampleRequested(id, label->text().trimmed());
+        });
+        connect(remove, &QPushButton::clicked, this, [this, list, confirm, minimum, maximum, add]() {
+            const int row = list->currentRow();
+            if (row < 0) return;
+            m_interactionSamples.removeAt(row);
+            delete list->takeItem(row);
+            confirm->setEnabled(m_interactionSamples.size() >= minimum);
+            add->setEnabled(m_interactionSamples.size() < maximum);
+        });
+        connect(confirm, &QPushButton::clicked, this, [this, id]() {
+            emit interactionSubmitted(id, {{"items", m_interactionSamples}});
+        });
+        confirm->setEnabled(false);
+    } else if (kind == QLatin1String("book_files")) {
+        status->setText(tr("Select files or resource groups in Book Browser, then confirm."));
+        connect(confirm, &QPushButton::clicked, this, [this, id]() {
+            emit interactionSubmitted(id, {});
+        });
+    } else if (kind == QLatin1String("paths")) {
+        status->setText(tr("The chosen local paths will be included in the tool result."));
+        confirm->setText(tr("Choose paths…"));
+        connect(confirm, &QPushButton::clicked, this, [this, request, id]() {
+            openInteractionPathPicker(id, request.value("mode").toString());
+        });
+    } else if (kind == QLatin1String("input")) {
+        const QJsonArray options = request.value("choices").toArray();
+        if (options.isEmpty()) {
+            auto *input = new QLineEdit(card);
+            input->setObjectName(QStringLiteral("agentInteractionInput"));
+            input->setMaxLength(1024);
+            layout->addWidget(input);
+            connect(confirm, &QPushButton::clicked, this, [this, id, input]() {
+                emit interactionSubmitted(id, {{"answer", input->text().trimmed()}});
+            });
+        } else {
+            auto *choices = new QComboBox(card);
+            choices->setObjectName(QStringLiteral("agentInteractionChoices"));
+            for (const QJsonValue &option : options) choices->addItem(option.toString());
+            layout->addWidget(choices);
+            connect(confirm, &QPushButton::clicked, this, [this, id, choices]() {
+                emit interactionSubmitted(id, {{"answer", choices->currentText()}});
+            });
+        }
+    }
+    layout->addLayout(actions);
+    m_followTranscript = true;
+    appendCard(card);
+}
+
+void AgentDock::recordInteractionSample(const QString &requestId, const QJsonObject &sample)
+{
+    if (!m_interactionCard || m_activeInteraction.value("request_id") != requestId) return;
+    auto *list = m_interactionCard->findChild<QListWidget *>(QStringLiteral("agentInteractionSamples"));
+    auto *confirm = m_interactionCard->findChild<QPushButton *>(QStringLiteral("agentInteractionConfirm"));
+    auto *add = m_interactionCard->findChild<QPushButton *>(QStringLiteral("agentInteractionAdd"));
+    if (!list || !confirm || !add || !add->isEnabled()) return;
+    const int maximum = m_activeInteraction.value("max_items").toInt();
+    m_interactionSamples.append(sample);
+    const QString label = sample.value("label").toString();
+    auto *row = new QListWidgetItem(QStringLiteral("%1%2 · %3–%4")
+        .arg(label.isEmpty() ? QString() : label + QStringLiteral(" · "), sample.value("book_path").toString())
+        .arg(sample.value("start_utf16").toInt()).arg(sample.value("end_utf16").toInt()), list);
+    row->setToolTip(sample.value("raw_xhtml").toString().left(240).toHtmlEscaped());
+    list->setCurrentItem(row);
+    setInteractionHint(requestId, tr("%1 of %2 samples added.").arg(m_interactionSamples.size()).arg(maximum));
+    confirm->setEnabled(m_interactionSamples.size() >= m_activeInteraction.value("min_items").toInt());
+    add->setEnabled(m_interactionSamples.size() < maximum);
+}
+
+void AgentDock::setInteractionHint(const QString &requestId, const QString &message)
+{
+    if (!m_interactionCard || m_activeInteraction.value("request_id") != requestId) return;
+    if (auto *status = m_interactionCard->findChild<QLabel *>(QStringLiteral("agentInteractionStatus"))) {
+        status->setText(message);
+    }
+}
+
+void AgentDock::clearInteraction()
+{
+    m_activeInteraction = {};
+    m_interactionSamples = QJsonArray();
+    if (m_interactionPicker) {
+        auto *picker = m_interactionPicker.data();
+        m_interactionPicker.clear();
+        picker->close();
+    }
+    if (m_interactionCard) {
+        m_interactionCard->hide();
+        m_interactionCard->deleteLater();
+        m_interactionCard.clear();
+    }
+}
+
+void AgentDock::openInteractionPathPicker(const QString &requestId, const QString &mode)
+{
+    if (m_activeInteraction.value("request_id") != requestId || m_interactionPicker) return;
+    auto *picker = new QFileDialog(this);
+    picker->setObjectName(QStringLiteral("agentInteractionPathPicker"));
+    m_interactionPicker = picker;
+    picker->setAttribute(Qt::WA_DeleteOnClose);
+    picker->setWindowTitle(tr("Choose local paths"));
+    if (mode == QLatin1String("directory")) {
+        picker->setFileMode(QFileDialog::Directory);
+        picker->setOption(QFileDialog::ShowDirsOnly);
+    } else if (mode == QLatin1String("save_file")) {
+        picker->setAcceptMode(QFileDialog::AcceptSave);
+        picker->setFileMode(QFileDialog::AnyFile);
+        picker->setOption(QFileDialog::DontConfirmOverwrite);
+    } else {
+        picker->setFileMode(mode == QLatin1String("files") ? QFileDialog::ExistingFiles
+                                                         : QFileDialog::ExistingFile);
+    }
+    connect(picker, &QFileDialog::finished, this, [this, picker, requestId](int code) {
+        if (m_activeInteraction.value("request_id") != requestId) return;
+        m_interactionPicker.clear();
+        if (code == QDialog::Accepted) {
+            emit interactionSubmitted(requestId, {{"paths", QJsonArray::fromStringList(picker->selectedFiles())}});
+        } else {
+            emit interactionSubmitted(requestId, {{"cancelled", true}});
+        }
+    });
+    picker->show();
+}
+
 void AgentDock::appendEvent(const AgentEvent &event)
 {
     emit eventObserved(event);
@@ -2434,6 +2615,14 @@ void AgentDock::appendEvent(const AgentEvent &event)
             if (!content.isEmpty()) setAnswerText(content, false);
             break;
         }
+        case AgentEventType::InteractionRequested:
+            showInteraction(event.payload);
+            break;
+        case AgentEventType::InteractionResolved:
+            if (event.payload.value("request_id") == m_activeInteraction.value("request_id")) {
+                clearInteraction();
+            }
+            break;
         case AgentEventType::ToolRequested:
         case AgentEventType::ToolStarted:
         case AgentEventType::ToolCompleted:

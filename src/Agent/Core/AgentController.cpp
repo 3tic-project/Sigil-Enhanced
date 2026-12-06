@@ -9,6 +9,9 @@
 #include "Agent/Tools/BookTools.h"
 #include "Agent/Tools/DivParagraphTools.h"
 #include "Agent/Tools/TocTools.h"
+#include "Agent/Tools/InteractionTools.h"
+
+#include <QScopedValueRollback>
 
 namespace SigilAgent
 {
@@ -25,6 +28,7 @@ void AgentController::rebuildTools()
         registerBookTools(&m_tools, m_workspace, &m_session, &m_cancellation);
         registerDivParagraphTools(&m_tools, m_workspace, &m_cancellation);
         registerTocTools(&m_tools, m_workspace, &m_cancellation);
+        if (m_enableInteractiveTools) registerInteractionTools(&m_tools, &m_session, m_workspace);
         if (m_extraTools) m_extraTools(&m_tools);
     }
     m_runner = std::make_unique<AgentRunner>(
@@ -42,6 +46,14 @@ bool AgentController::setWorkspace(IBookWorkspace *workspace)
 {
     if (isRunning()) return false;
     m_workspace = workspace;
+    rebuildTools();
+    return true;
+}
+
+bool AgentController::setInteractiveToolsEnabled(bool enabled)
+{
+    if (isRunning()) return false;
+    m_enableInteractiveTools = enabled;
     rebuildTools();
     return true;
 }
@@ -152,6 +164,7 @@ ToolRegistry *AgentController::tools()
 
 bool AgentController::isRunning() const
 {
+    if (m_inTurn) return true;
     if (!m_runner) return false;
     const AgentRunState state = m_runner->state();
     return state != AgentRunState::Idle
@@ -169,6 +182,7 @@ AgentRunResult AgentController::send(const QString &text, const QStringList &han
         return result;
     }
     if (!m_runner) rebuildTools();
+    QScopedValueRollback<bool> executing(m_inTurn, true);
     AgentRunResult result = m_runner->runTurn(text, handles);
     if (m_resetSessionAfterRun) {
         resetSessionNow();
@@ -183,7 +197,17 @@ AgentRunResult AgentController::continueAfterBackground(const QString &text, con
         AgentRunResult result; result.state = AgentRunState::Cancelled; return result;
     }
     if (!m_runner) rebuildTools();
+    QScopedValueRollback<bool> executing(m_inTurn, true);
     auto result = m_runner->runTurn(text, {}, true);
+    if (m_resetSessionAfterRun) resetSessionNow();
+    return result;
+}
+
+AgentRunResult AgentController::resolveInteraction(const QString &requestId, const ToolResult &response)
+{
+    if (!m_runner || m_inTurn) return {};
+    QScopedValueRollback<bool> executing(m_inTurn, true);
+    const AgentRunResult result = m_runner->resumeInteraction(requestId, response);
     if (m_resetSessionAfterRun) resetSessionNow();
     return result;
 }
@@ -227,6 +251,11 @@ void AgentController::stop(AgentCancellationReason reason)
 {
     m_cancellation.request(reason);
     m_gate.cancel();
+    if (m_runner && !m_inTurn && !m_runner->pendingInteraction().isEmpty()) {
+        QScopedValueRollback<bool> executing(m_inTurn, true);
+        m_runner->cancelInteraction();
+        if (m_resetSessionAfterRun) resetSessionNow();
+    }
 }
 
 void AgentController::newSession()

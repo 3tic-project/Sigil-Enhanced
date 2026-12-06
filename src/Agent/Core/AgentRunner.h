@@ -55,6 +55,9 @@ public:
     void setMaxToolCalls(int calls);
     AgentRunState state() const;
 
+    QJsonObject pendingInteraction() const;
+    AgentRunResult resumeInteraction(const QString &requestId, const ToolResult &result);
+    void cancelInteraction();
     AgentRunResult runTurn(const QString &user_text, const QStringList &handles = QStringList(), bool background = false);
 
 private:
@@ -78,6 +81,10 @@ private:
     void publishToolOutcome(const ToolCall &call, const ToolResult &result);
     void rollbackOpenWork();
     bool bookTargetMatchesRun() const;
+    AgentRunResult continueTurn();
+    ToolCall canonicalToolCall(ToolCall call) const;
+    void settleInteraction(const ToolResult &result);
+    void abandonToolBatch();
     AgentRunResult cancelRun();
     AgentRunResult failBookTargetChanged(const QString &stage);
     QJsonObject parseArguments(const QString &json) const;
@@ -107,6 +114,16 @@ private:
     QElapsedTimer m_runTimer;
     int m_runModelSteps = 0;
     int m_runToolCalls = 0;
+    int m_steps = 0;
+    int m_emptyTransportRetries = 0;
+    AgentRunResult m_result;
+    QStringList m_handles;
+    QList<ToolCall> m_toolBatch;
+    qsizetype m_nextTool = 0;
+    QJsonObject m_interaction;
+    ToolCall m_interactionCall;
+    QElapsedTimer m_interactionTimer;
+    qint64 m_userWaitMs = 0;
     ModelUsage m_runUsage;
     int m_runUsageReportedRequests = 0;
     int m_runInputUsageRequests = 0;

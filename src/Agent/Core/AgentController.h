@@ -32,6 +32,7 @@ public:
 
     bool setWorkspace(IBookWorkspace *workspace);
     bool setProvider(std::unique_ptr<IModelProvider> provider);
+    bool setInteractiveToolsEnabled(bool enabled);
     bool setExtraTools(std::function<void(ToolRegistry *)> registration);
     void setMode(AgentMode mode);
     void setModel(const QString &model);
@@ -49,6 +50,7 @@ public:
     ToolRegistry *tools();
     bool isRunning() const;
 
+    AgentRunResult resolveInteraction(const QString &requestId, const ToolResult &result);
     AgentRunResult send(const QString &text, const QStringList &handles);
     AgentRunResult continueAfterBackground(const QString &text, const QString &sessionId, const QString &bookSessionId);
     BookOpResult restoreTask(const QString &checkpointId,
@@ -85,6 +87,8 @@ private:
     int m_maxToolCalls = DEFAULT_MAX_TOOL_CALLS;
     QString m_reasoningEffort = QStringLiteral("medium");
     bool m_resetSessionAfterRun = false;
+    bool m_enableInteractiveTools = false;
+    bool m_inTurn = false;
 };
 
 } // namespace SigilAgent

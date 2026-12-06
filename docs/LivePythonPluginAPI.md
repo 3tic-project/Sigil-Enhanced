@@ -529,8 +529,12 @@ results include a `plugin_run_id` you can paste into the filter.
 Sigil stores JSONL records in `plugin-logs/` under its preferences directory
 (`SIGIL_PREFS_DIR` when set). Run records contain a unique ID, timestamps,
 elapsed time, stream and host outcome. Live records also include the session ID
-and handshake event. Snippet records include a SHA-256 source digest. The two
-output streams are ordered by when the host observes them. Legacy stdout also
+and handshake event. Live RPC traces record the method, request ID, response
+size, elapsed time, and numeric error code when applicable. Commit recovery
+records whether applied changes were rolled back and how many recovery errors
+occurred. The log caps routine RPC, priority RPC and recovery events separately
+and records omitted counts at completion. Snippet records include a SHA-256
+source digest. The two output streams are ordered by when the host observes them. Legacy stdout also
 carries the launcher’s result XML. Stderr can contain routine progress
 messages. Check the host outcome for the run result.
 
@@ -551,16 +555,23 @@ points and gaps.
 
 | Area | Finding and implementation consequence |
 | --- | --- |
-| Agent interaction | `MainWindow::UpdateAgentEditorContext` and `UpdateAgentSelectedFilesContext` supply passive editor and Book Browser context to the Dock. `AgentRunner` currently executes a whole model tool-call batch synchronously. Active requests need a resumable batch cursor with the original call ID, book session and revisions. |
+| Agent interaction | `MainWindow::UpdateAgentEditorContext` and `UpdateAgentSelectedFilesContext` supply passive editor and Book Browser context. Active requests now suspend the current tool batch, preserving the original call ID and book session. Confirmed Code View samples carry resource revisions and UTF-16 coordinates. |
 | Launch and completion | `ExecutePluginByName` handles menu, quick launch and Automate. Legacy `PluginRunner` interprets launcher XML and imports results after process exit. Live `PluginSession` handles `session.finish` and process exit, and its manager handles input-book replacement. Both protocols contribute host-side outcomes to run history. |
 | Concurrency | The Live manager and writer lock belong to each MainWindow. Snippets use the Live launcher. Their synchronous caller already waits using a Qt event loop. Shared log persistence uses a separate writer and a per-process ownership lock. |
 | Deployment | `PluginDB::add_plugin` unpacks directly into the installed plugin directory before loading the manifest. Engineering updates will need staged installation, digest checks and a recovery journal. |
 | Integration host | The repository has a macOS Ninja Debug harness that relinks a temporary executable using the real application objects, Python launcher and isolated preferences. It can validate plugin and fixture behavior in the same host used by Sigil. Windows and Linux need separate runtime verification. |
 
-This phase implements the local run history and the snippet-to-log reference.
-Active Agent sampling and continuation, Agent log query tools, RPC and
-transaction tracing, the project workspace and fixture coordinator, packaging,
-and deployment and rollback are subsequent phases.
+The shared infrastructure covers local run history, Live RPC and compensation
+traces, and active Agent sampling with tool-call continuation.
+[Native Agent interaction](NativeAgent.md#运行中的取样)
+
+Agent log query tools, external directory enumeration, project workspaces,
+fixture coordination, packaging, and deployment and rollback are subsequent
+phases. A Live test can already point `Plugin::set_root_path` at a disposable
+candidate directory. The Legacy GUI runner resolves the installed name via
+PluginDB, so a Legacy engineering verifier needs its own runtime target and
+preferences. The packaged application will also need a local API index for
+engineering tools to query.
 
 ## Verification
 
@@ -570,8 +581,8 @@ bilingual documentation coverage, real launcher/transport handshakes, UTF-16
 patches, transactions, rollback, and the writer lease. The plugin log unit test
 covers independent streams, multibyte decoding, truncation, interrupted runs
 and retention. The macOS Debug integration tests launch Legacy and Live Python
-processes against fixture books, check persisted run outcomes, and verify the
-Plugin Logs menu and run ID filter. They also cover process-kill recovery,
+processes against fixture books, check persisted run outcomes and RPC recovery,
+and verify the Plugin Logs menu and run ID filter. They also cover process-kill recovery,
 compensation after failed mutations, and writer reacquisition. Active-editor
 UI restoration and the Windows/Linux runtime matrix require separate
 acceptance. [Live Python plugin audit](LivePythonPluginSecurityAudit.md)

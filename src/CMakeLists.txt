@@ -88,6 +88,8 @@ set( AGENT_FILES
     Agent/AgentTypes.h
     Agent/Core/AgentCancellation.h
     Agent/Core/AgentRunner.cpp
+    Agent/Tools/InteractionTools.cpp
+    Agent/Tools/InteractionTools.h
     Agent/Core/AgentRunner.h
     Agent/Core/AgentSession.cpp
     Agent/Core/AgentSession.h
@@ -855,6 +857,7 @@ set( MAINUI_FILES
     MainUI/MainApplication.cpp
     MainUI/MainApplication.h
     MainUI/MainWindow.cpp
+    MainUI/MainWindowAgentInteraction.cpp
     MainUI/MainWindowTranslation.cpp
     MainUI/MainWindowExt.cpp
     MainUI/MainWindow.h

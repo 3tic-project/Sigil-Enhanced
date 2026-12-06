@@ -2379,6 +2379,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
     if (m_AgentController && m_AgentController->isRunning()) {
         m_CloseAfterAgentRun = true;
         m_AgentController->stop(SigilAgent::AgentCancellationReason::WindowClosing);
+        if (!m_AgentController->isRunning()) FinishAgentUiAction();
         event->ignore();
         return;
     }
@@ -6437,6 +6438,7 @@ void MainWindow::CreateAgentDock()
     m_AgentWorkspace->setPluginSessionManager(m_PluginSessionManager);
     m_AgentController = std::make_unique<SigilAgent::AgentController>();
     m_AgentController->setWorkspace(m_AgentWorkspace.get());
+    m_AgentController->setInteractiveToolsEnabled(true);
     m_AgentDock = new SigilAgent::AgentDock(this);
     m_AgentDock->setSessionId(m_AgentController->session()->id());
     m_AgentDock->setObjectName(QStringLiteral("agentDock"));
@@ -6477,6 +6479,10 @@ void MainWindow::CreateAgentDock()
         }
     });
 
+    connect(m_AgentDock, &SigilAgent::AgentDock::interactionSampleRequested,
+            this, &MainWindow::AgentSampleRequested);
+    connect(m_AgentDock, &SigilAgent::AgentDock::interactionSubmitted,
+            this, &MainWindow::AgentInteractionSubmitted, Qt::QueuedConnection);
     connect(m_AgentDock, &SigilAgent::AgentDock::sendRequested,
             this, &MainWindow::AgentSendRequested);
     connect(m_AgentDock, &SigilAgent::AgentDock::stopRequested,
@@ -6599,6 +6605,11 @@ void MainWindow::AgentSendRequested(const QString &text, const QStringList &hand
     ConfigureAgentProvider();
     m_AgentDock->setRunState(SigilAgent::AgentRunState::RequestingModel);
     m_AgentController->send(text, handles);
+    FinishAgentUiAction();
+}
+
+void MainWindow::FinishAgentUiAction()
+{
     if (m_AgentController->runner()) {
         m_AgentDock->setRunState(m_AgentController->runner()->state());
     }
@@ -6607,7 +6618,7 @@ void MainWindow::AgentSendRequested(const QString &text, const QStringList &hand
         QTimer::singleShot(0, this, [this]() { close(); });
         return;
     }
-    if (m_AgentProviderReconfigurePending) {
+    if (m_AgentProviderReconfigurePending && !m_AgentController->isRunning()) {
         ConfigureAgentProvider();
     }
 }

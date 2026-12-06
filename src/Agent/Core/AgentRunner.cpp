@@ -388,7 +388,8 @@ void AgentRunner::setState(AgentRunState state)
                 || state == AgentRunState::Cancelled
                 || state == AgentRunState::Failed;
             if (terminal) {
-                payload.insert(QStringLiteral("duration_ms"), m_runTimer.elapsed());
+                payload.insert(QStringLiteral("duration_ms"), m_runTimer.elapsed() - m_userWaitMs);
+                payload.insert(QStringLiteral("user_wait_ms"), m_userWaitMs);
                 payload.insert(QStringLiteral("model_steps"), m_runModelSteps);
                 payload.insert(QStringLiteral("tool_calls"), m_runToolCalls);
                 payload.insert(QStringLiteral("usage_summary"), runUsageSummary());
@@ -494,8 +495,87 @@ bool AgentRunner::bookTargetMatchesRun() const
     return !m_workspace || m_workspace->bookSessionId() == m_runBookSessionId;
 }
 
+ToolCall AgentRunner::canonicalToolCall(ToolCall call) const
+{
+    IAgentTool *tool = m_tools->find(call.name);
+    if (tool) call.name = tool->descriptor().name;
+    return call;
+}
+
+QJsonObject AgentRunner::pendingInteraction() const
+{
+    return m_interaction;
+}
+
+void AgentRunner::settleInteraction(const ToolResult &result)
+{
+    const qint64 elapsed = m_interactionTimer.elapsed();
+    m_userWaitMs += elapsed;
+    QJsonObject outcome {
+        {"request_id", m_interaction.value("request_id")},
+        {"tool_call_id", m_interactionCall.id},
+        {"run_id", m_runId},
+        {"ok", result.ok},
+        {"code", result.code},
+        {"user_wait_ms", elapsed}
+    };
+    ToolResult toolResult = result;
+    if (toolResult.ok && !toolResult.interactionItems.isEmpty()) {
+        const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        outcome.insert("selection_id", id);
+        outcome.insert("book_session_id", m_runBookSessionId);
+        outcome.insert("snapshot", toolResult.interactionItems);
+        toolResult.data.insert("selection_id", id);
+        toolResult.data.insert("item_count", toolResult.interactionItems.size());
+    }
+    m_interaction = {};
+    publishToolOutcome(m_interactionCall, toolResult);
+    m_session->append(AgentEventType::InteractionResolved, outcome);
+}
+
+void AgentRunner::abandonToolBatch()
+{
+    while (m_nextTool < m_toolBatch.size()) {
+        publishToolOutcome(canonicalToolCall(m_toolBatch.at(m_nextTool++)), ToolResult::cancelled());
+    }
+    m_toolBatch.clear();
+    m_nextTool = 0;
+}
+
+AgentRunResult AgentRunner::resumeInteraction(const QString &requestId, const ToolResult &result)
+{
+    if (m_state != AgentRunState::WaitingUserInput || m_interaction.isEmpty() || requestId != m_interaction.value("request_id").toString()) {
+        AgentRunResult ignored;
+        ignored.state = m_state;
+        return ignored;
+    }
+    if (!bookTargetMatchesRun()) {
+        return failBookTargetChanged(QStringLiteral("interaction"));
+    }
+    if (m_cancellation && m_cancellation->isCancelled()) return cancelRun();
+    // Change state before notifying listeners so the same response cannot reenter.
+    setState(AgentRunState::ExecutingTools);
+    settleInteraction(result);
+    if (!bookTargetMatchesRun()) return failBookTargetChanged(QStringLiteral("after_interaction"));
+    return continueTurn();
+}
+
+void AgentRunner::cancelInteraction()
+{
+    if (!m_interaction.isEmpty()) cancelRun();
+}
+
 AgentRunResult AgentRunner::cancelRun()
 {
+    if (!m_interaction.isEmpty()) {
+        const bool closed = m_cancellation && (
+            m_cancellation->reason() == AgentCancellationReason::BookChanged
+            || m_cancellation->reason() == AgentCancellationReason::WindowClosing);
+        settleInteraction(ToolResult::failure(
+            closed ? QStringLiteral("TARGET_CLOSED") : QStringLiteral("INTERACTION_CANCELLED"),
+            closed ? QStringLiteral("The selection target closed.") : QStringLiteral("The request was cancelled.")));
+    }
+    abandonToolBatch();
     rollbackOpenWork();
     const AgentCancellationReason reason = m_cancellation
         ? m_cancellation->reason() : AgentCancellationReason::UserStop;
@@ -513,6 +593,11 @@ AgentRunResult AgentRunner::cancelRun()
 
 AgentRunResult AgentRunner::failBookTargetChanged(const QString &stage)
 {
+    if (!m_interaction.isEmpty()) {
+        settleInteraction(ToolResult::failure(QStringLiteral("TARGET_CLOSED"),
+                                              QStringLiteral("The open book changed.")));
+    }
+    abandonToolBatch();
     const QString actual = m_workspace ? m_workspace->bookSessionId() : QString();
     const QString message = QStringLiteral(
         "The open book changed during this Agent run. The old response was not applied to the new book.");
@@ -703,6 +788,26 @@ ToolResult AgentRunner::executeTool(const ToolCall &call)
     }
 
     ToolResult result = tool->execute(execution_arguments);
+    if (!result.interaction.isEmpty()) {
+        if (m_workspace && m_workspace->hasOpenTransaction()) {
+            const ToolResult blocked = ToolResult::failure(
+                QStringLiteral("TRANSACTION_OPEN"),
+                QStringLiteral("Commit or roll back the current book transaction before requesting user input."));
+            publishToolOutcome(local, blocked);
+            return blocked;
+        }
+        m_interaction = result.interaction;
+        m_interaction.insert("request_id", QUuid::createUuid().toString(QUuid::WithoutBraces));
+        m_interaction.insert("tool_call_id", local.id);
+        m_interaction.insert("run_id", m_runId);
+        m_interaction.insert("session_id", m_session->id());
+        m_interaction.insert("book_session_id", m_runBookSessionId);
+        m_interactionCall = local;
+        m_interactionTimer.start();
+        setState(AgentRunState::WaitingUserInput);
+        m_session->append(AgentEventType::InteractionRequested, m_interaction);
+        return result;
+    }
     if (local.name == QLatin1String("transaction.commit") && m_workspace) {
         result.data.insert(
             QStringLiteral("resource_outcomes"),
@@ -744,6 +849,7 @@ ToolResult AgentRunner::executeTool(const ToolCall &call)
 
 AgentRunResult AgentRunner::runTurn(const QString &user_text, const QStringList &handles, bool background)
 {
+    if (m_state == AgentRunState::WaitingUserInput) return m_result;
     AgentRunResult result;
     if (!m_session || !m_provider || !m_tools) {
         result.state = AgentRunState::Failed;
@@ -755,6 +861,14 @@ AgentRunResult AgentRunner::runTurn(const QString &user_text, const QStringList 
     m_runId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     m_runModelSteps = 0;
     m_runToolCalls = 0;
+    m_steps = 0;
+    m_emptyTransportRetries = 0;
+    m_result = {};
+    m_handles = handles;
+    m_toolBatch.clear();
+    m_nextTool = 0;
+    m_interaction = {};
+    m_userWaitMs = 0;
     m_runUsage = ModelUsage();
     m_runUsageReportedRequests = 0;
     m_runInputUsageRequests = 0;
@@ -788,13 +902,33 @@ AgentRunResult AgentRunner::runTurn(const QString &user_text, const QStringList 
         });
     }
 
-    int steps = 0;
-    int emptyTransportRetries = 0;
-    while (steps < m_maxSteps) {
-        ++steps;
-        if (m_cancellation && m_cancellation->isCancelled()) {
-            return cancelRun();
+    return continueTurn();
+}
+
+AgentRunResult AgentRunner::continueTurn()
+{
+    AgentRunResult &result = m_result;
+    const QStringList &handles = m_handles;
+    int &steps = m_steps;
+    for (;;) {
+        while (m_nextTool < m_toolBatch.size()) {
+            if (m_cancellation && m_cancellation->isCancelled()) return cancelRun();
+            if (!bookTargetMatchesRun()) return failBookTargetChanged(QStringLiteral("before_tool"));
+            const ToolCall call = m_toolBatch.at(m_nextTool++);
+            result.toolNames.append(canonicalToolCall(call).name);
+            executeTool(call);
+            if (!bookTargetMatchesRun()) return failBookTargetChanged(QStringLiteral("after_tool"));
+            if (!m_interaction.isEmpty()) {
+                if (m_cancellation && m_cancellation->isCancelled()) return cancelRun();
+                result.state = AgentRunState::WaitingUserInput;
+                return result;
+            }
         }
+        m_toolBatch.clear();
+        m_nextTool = 0;
+        if (m_cancellation && m_cancellation->isCancelled()) return cancelRun();
+        if (steps >= m_maxSteps) break;
+        ++steps;
 
         const auto build_request = [this, &handles]() {
             ModelRequest request = m_prompts.build(
@@ -961,15 +1095,15 @@ AgentRunResult AgentRunner::runTurn(const QString &user_text, const QStringList 
             }
             const bool retry = retryableModelError(turn) && !turn.partialOutput && !sink.sawOutput
                 && turn.content.isEmpty() && turn.reasoning.isEmpty() && turn.toolCalls.isEmpty()
-                && emptyTransportRetries < MODEL_NETWORK_RETRIES && steps < m_maxSteps;
-            const int delay = retry ? modelRetryDelay(emptyTransportRetries + 1, turn.retryAfterMs) : 0;
+                && m_emptyTransportRetries < MODEL_NETWORK_RETRIES && steps < m_maxSteps;
+            const int delay = retry ? modelRetryDelay(m_emptyTransportRetries + 1, turn.retryAfterMs) : 0;
             failed_payload["will_retry"] = retry;
-            failed_payload["retry_attempt"] = emptyTransportRetries + (retry ? 1 : 0);
+            failed_payload["retry_attempt"] = m_emptyTransportRetries + (retry ? 1 : 0);
             failed_payload["retry_limit"] = MODEL_NETWORK_RETRIES;
             failed_payload["retry_delay_ms"] = delay;
             m_session->append(AgentEventType::ModelRequestFailed, failed_payload);
             if (retry) {
-                ++emptyTransportRetries;
+                ++m_emptyTransportRetries;
                 if (!waitForModelRetry(delay, [this]() { return m_cancellation && m_cancellation->isCancelled(); })) return cancelRun();
                 if (!bookTargetMatchesRun()) return failBookTargetChanged(QStringLiteral("network retry"));
                 continue;
@@ -985,7 +1119,7 @@ AgentRunResult AgentRunner::runTurn(const QString &user_text, const QStringList 
         }
 
         accumulateRunUsage(turn.usage);
-        emptyTransportRetries = 0;
+        m_emptyTransportRetries = 0;
 
         QJsonObject completed_payload {
             { QStringLiteral("request_id"), request_id },
@@ -1048,25 +1182,8 @@ AgentRunResult AgentRunner::runTurn(const QString &user_text, const QStringList 
             return result;
         }
 
+        m_toolBatch = std::move(turn.toolCalls);
         setState(AgentRunState::ExecutingTools);
-        for (const ToolCall &call : turn.toolCalls) {
-            if (!bookTargetMatchesRun()) {
-                return failBookTargetChanged(QStringLiteral("before_tool"));
-            }
-            IAgentTool *resolved = m_tools->find(call.name);
-            result.toolNames.append(resolved ? resolved->descriptor().name : call.name);
-            if (m_cancellation && m_cancellation->isCancelled()) {
-                publishToolOutcome(call, ToolResult::cancelled());
-                continue;
-            }
-            executeTool(call);
-            if (!bookTargetMatchesRun()) {
-                return failBookTargetChanged(QStringLiteral("after_tool"));
-            }
-        }
-        if (m_cancellation && m_cancellation->isCancelled()) {
-            return cancelRun();
-        }
     }
 
     rollbackOpenWork();

@@ -1691,6 +1691,11 @@ if(APPLE AND CMAKE_GENERATOR STREQUAL "Ninja" AND CMAKE_BUILD_TYPE STREQUAL "Deb
                 ${CMAKE_BINARY_DIR}
     )
     set_tests_properties(agent_workspace_package_integration PROPERTIES TIMEOUT 90 RUN_SERIAL TRUE)
+    add_test(NAME agent_interaction_integration
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/run_agent_interaction_integration.py
+                ${CMAKE_BINARY_DIR}
+    )
+    set_tests_properties(agent_interaction_integration PROPERTIES TIMEOUT 90 RUN_SERIAL TRUE)
     add_test(NAME agent_conversation_navigation_integration
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/run_agent_conversation_navigation_integration.py
                 ${CMAKE_BINARY_DIR}
@@ -2102,6 +2107,7 @@ add_executable(agent_harness_test
     agent_harness_test.cpp
     ${AGENT_CORE_SOURCES}
     ${CMAKE_SOURCE_DIR}/src/Agent/Core/AgentController.cpp
+    ${CMAKE_SOURCE_DIR}/src/Agent/Tools/InteractionTools.cpp
     ${CMAKE_SOURCE_DIR}/src/Agent/Tools/DivParagraphTools.cpp
     ${CMAKE_SOURCE_DIR}/src/Agent/Tools/TocTools.cpp
     ${CMAKE_SOURCE_DIR}/src/BookManipulation/TocTreeTransform.cpp

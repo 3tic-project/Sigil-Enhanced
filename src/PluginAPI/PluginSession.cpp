@@ -658,6 +658,8 @@ PluginSession::~PluginSession()
             else status = QStringLiteral("interrupted");
         }
         QJsonObject fields{{QStringLiteral("host_status"), m_Status}};
+        if (m_OmittedRpcCount > 0) fields.insert(QStringLiteral("omitted_rpc_events"), m_OmittedRpcCount);
+        if (m_OmittedRecoveryCount > 0) fields.insert(QStringLiteral("omitted_recovery_events"), m_OmittedRecoveryCount);
         if (m_ObservedExit) fields.insert(QStringLiteral("exit_code"), m_ExitCode);
         m_RunLog->finish(status, fields, m_FinishMessage);
     }
@@ -1058,6 +1060,9 @@ void PluginSession::Dispatch(const QJsonObject &request)
 {
     QScopedValueRollback<bool> request_scope(m_InRequest, true);
     const QJsonValue id = RequestId(request);
+    RpcTrace trace{request.value(QStringLiteral("method")).toString().left(160), {}};
+    trace.clock.start();
+    const QScopedValueRollback<const RpcTrace *> trace_scope(m_ActiveRpc, &trace);
     if (request.value(QStringLiteral("jsonrpc")) != QStringLiteral("2.0")
         || !request.value(QStringLiteral("method")).isString()) {
         RespondError(id, -32600, QStringLiteral("Invalid Request"));
@@ -3365,6 +3370,15 @@ void PluginSession::Dispatch(const QJsonObject &request)
                                 const QStringList &prior_recovery_errors = QStringList()) {
             QStringList recovery_errors = prior_recovery_errors;
             recovery_errors.append(rollback_applied_changes());
+            if (m_RunLog && m_LoggedRecoveryCount < 128) {
+                ++m_LoggedRecoveryCount;
+                m_RunLog->event(QStringLiteral("transaction_recovery"),
+                    {{QStringLiteral("transaction_id"), transaction->Id()},
+                     {QStringLiteral("recovered"), recovery_errors.isEmpty()},
+                     {QStringLiteral("recovery_error_count"), recovery_errors.size()}});
+            } else {
+                ++m_OmittedRecoveryCount;
+            }
             ClearBinaryWriteUploads();
             ClearTextWriteUploads();
             m_Transaction.reset();
@@ -4037,15 +4051,39 @@ void PluginSession::Dispatch(const QJsonObject &request)
     }
 }
 
+void PluginSession::TraceRpc(const QJsonValue &id, qsizetype bytes, int code)
+{
+    if (!m_RunLog || !m_ActiveRpc) return;
+    const QString &method = m_ActiveRpc->method;
+    const bool priority = code != 0 || method == QLatin1String("transaction.begin")
+        || method == QLatin1String("transaction.commit") || method == QLatin1String("transaction.rollback");
+    int &logged = priority ? m_LoggedPriorityRpcCount : m_LoggedRpcCount;
+    if (logged >= (priority ? 128 : 1024)) {
+        ++m_OmittedRpcCount;
+        return;
+    }
+    ++logged;
+    QJsonObject fields {
+        {QStringLiteral("method"), method},
+        {QStringLiteral("duration_ms"), m_ActiveRpc->clock.elapsed()},
+        {QStringLiteral("response_bytes"), bytes}
+    };
+    if (id.isString()) fields.insert(QStringLiteral("rpc_id"), id.toString().left(64));
+    else if (id.isDouble()) fields.insert(QStringLiteral("rpc_id"), id);
+    if (code != 0) fields.insert(QStringLiteral("code"), code);
+    m_RunLog->event(code == 0 ? QStringLiteral("rpc_completed") : QStringLiteral("rpc_failed"), fields);
+}
+
 void PluginSession::Respond(const QJsonValue &id, const QJsonValue &result)
 {
     if (id.isUndefined() || !m_Socket) return;
     QByteArray frame = PluginApi::EncodeFrame(PluginApi::MakeResult(id, result));
     if (frame.size() - static_cast<qsizetype>(sizeof(quint32))
         > PluginApi::DEFAULT_MAX_MESSAGE_SIZE) {
-        frame = PluginApi::EncodeFrame(PluginApi::MakeError(
-            id, PluginApi::PayloadTooLarge, QStringLiteral("Response exceeds the message limit")));
+        RespondError(id, PluginApi::PayloadTooLarge, QStringLiteral("Response exceeds the message limit"));
+        return;
     }
+    TraceRpc(id, frame.size());
     m_Socket->write(frame);
     m_Socket->flush();
 }
@@ -4054,7 +4092,9 @@ void PluginSession::RespondError(const QJsonValue &id, int code, const QString &
                                  const QJsonValue &data)
 {
     if (!m_Socket) return;
-    m_Socket->write(PluginApi::EncodeFrame(PluginApi::MakeError(id, code, message, data)));
+    const QByteArray frame = PluginApi::EncodeFrame(PluginApi::MakeError(id, code, message, data));
+    TraceRpc(id, frame.size(), code);
+    m_Socket->write(frame);
     m_Socket->flush();
 }
 

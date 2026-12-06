@@ -30,6 +30,8 @@ QString eventTypeName(AgentEventType type)
         case AgentEventType::ToolRejected: return QStringLiteral("tool_rejected");
         case AgentEventType::ToolStarted: return QStringLiteral("tool_started");
         case AgentEventType::ToolCompleted: return QStringLiteral("tool_completed");
+        case AgentEventType::InteractionRequested: return QStringLiteral("interaction_requested");
+        case AgentEventType::InteractionResolved: return QStringLiteral("interaction_resolved");
         case AgentEventType::ToolFailed: return QStringLiteral("tool_failed");
         case AgentEventType::PlanCreated: return QStringLiteral("plan_created");
         case AgentEventType::TransactionPreviewed: return QStringLiteral("transaction_previewed");
@@ -65,6 +67,7 @@ QString runStateName(AgentRunState state)
         case AgentRunState::PreparingContext: return QStringLiteral("preparing_context");
         case AgentRunState::RequestingModel: return QStringLiteral("requesting_model");
         case AgentRunState::StreamingResponse: return QStringLiteral("streaming_response");
+        case AgentRunState::WaitingUserInput: return QStringLiteral("waiting_user_input");
         case AgentRunState::AwaitingApproval: return QStringLiteral("awaiting_approval");
         case AgentRunState::ExecutingTools: return QStringLiteral("executing_tools");
         case AgentRunState::Validating: return QStringLiteral("validating");

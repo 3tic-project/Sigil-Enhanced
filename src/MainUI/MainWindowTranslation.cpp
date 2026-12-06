@@ -172,5 +172,5 @@ void MainWindow::ContinueTranslationAgent()
         return;
     }
     m_AgentController->continueAfterBackground(message, m_TranslationAgentSession, m_AgentWorkspace->bookSessionId());
-    if (m_AgentDock && m_AgentController->runner()) m_AgentDock->setRunState(m_AgentController->runner()->state());
+    FinishAgentUiAction();
 }

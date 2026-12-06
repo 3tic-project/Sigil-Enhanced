@@ -901,6 +901,9 @@ private:
     void ConfigureAgentProvider();
     void AgentSendRequested(const QString &text, const QStringList &handles);
     void AgentStopRequested();
+    void AgentSampleRequested(const QString &requestId, const QString &label);
+    void AgentInteractionSubmitted(const QString &requestId, const QJsonObject &response);
+    void FinishAgentUiAction();
     void AgentNewSessionRequested();
     void AgentExportConversationRequested();
     void AgentExportDebugLogRequested();

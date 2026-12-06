@@ -8,6 +8,7 @@
 #ifndef SIGIL_AGENT_IAGENT_TOOL_H
 #define SIGIL_AGENT_IAGENT_TOOL_H
 
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
 #include <QStringList>
@@ -34,6 +35,8 @@ struct ToolResult {
     bool previewOnly = false;
     bool applied = false;
     bool executed = false;
+    QJsonObject interaction;
+    QJsonArray interactionItems;
 
     static ToolResult success(const QJsonObject &data, bool applied = false, bool preview_only = false)
     {

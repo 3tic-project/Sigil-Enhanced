@@ -571,6 +571,33 @@ QList <Resource *> BookBrowser::AllSelectedResources()
     return resources;
 }
 
+QList<QPair<Resource *, QString>> BookBrowser::AgentSelectedResources() const
+{
+    QList<QPair<Resource *, QString>> result;
+    if (!m_Book) return result;
+    QSet<QString> seen;
+    const auto append = [&](const QStandardItem *item, const QString &group) {
+        if (!item) return;
+        const QString id = item->data().toString();
+        if (id.isEmpty() || seen.contains(id)) return;
+        if (Resource *resource = m_Book->GetFolderKeeper()->GetResourceByIdentifier(id)) {
+            seen.insert(id);
+            result.append(qMakePair(resource, group));
+        }
+    };
+    for (const QModelIndex &index : m_TreeView->selectionModel()->selectedRows(0)) {
+        const QStandardItem *item = m_OPFModel->itemFromIndex(index);
+        if (!item) continue;
+        if (item->data().toString().isEmpty()) {
+            // OPFModel's parent nodes group resources by media type.
+            for (int row = 0; row < item->rowCount(); ++row) append(item->child(row), item->text());
+        } else {
+            append(item, {});
+        }
+    }
+    return result;
+}
+
 QList <Resource *> BookBrowser::ValidSelectedResources()
 {
     QList <Resource *> resources;

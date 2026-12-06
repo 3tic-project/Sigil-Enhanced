@@ -27,6 +27,7 @@
 #include <QSharedPointer>
 #include <QWidget>
 #include <QPointer>
+#include <QPair>
 #include <QDockWidget>
 #include <QStringList>
 
@@ -45,6 +46,7 @@ class QMenu;
 class QModelIndex;
 class QPaintEvent;
 class QPoint;
+class QSignalMapper;
 class QToolButton;
 class QTreeView;
 class QVBoxLayout;
@@ -77,6 +79,7 @@ public:
      * List of selected resources
      */
     QList <Resource *> AllSelectedResources();
+    QList<QPair<Resource *, QString>> AgentSelectedResources() const;
 
     int AllSelectedItemCount();
 
