@@ -5,5 +5,13 @@
         <file alias="book-structure/SKILL.md">book-structure/SKILL.md</file>
         <file alias="paragraph-normalization/SKILL.md">paragraph-normalization/SKILL.md</file>
         <file alias="release-preflight/SKILL.md">release-preflight/SKILL.md</file>
+        <file alias="plugin-engineering/SKILL.md">plugin-engineering/SKILL.md</file>
+    </qresource>
+    <qresource prefix="/agent/plugin-api">
+        <file alias="legacy-v1.md">../../../docs/LegacyPythonPluginSystem.md</file>
+        <file alias="live-v2.md">../../../docs/LivePythonPluginAPIReference.md</file>
+        <file alias="live-rpc.json">../../../docs/plugin-api-v2.openrpc.json</file>
+        <file alias="python.md">../../../docs/PluginPythonLibraries.md</file>
+        <file alias="python-lock.txt">../../Resource_Files/python_pkg/requirements-core.txt</file>
     </qresource>
 </RCC>

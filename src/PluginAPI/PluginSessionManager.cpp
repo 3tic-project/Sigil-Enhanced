@@ -14,6 +14,7 @@
 #include <QDir>
 #include <QEventLoop>
 #include <QMessageBox>
+#include <QPointer>
 #include <QTemporaryFile>
 #include <QTimer>
 
@@ -40,7 +41,7 @@ PluginSession *PluginSessionManager::StartSession(const Plugin &plugin, QString 
                                                   const QString &snippet_path,
                                                   bool snippet_read_only,
                                                   PluginLogging::Origin origin,
-                                                  const QString &source_digest, QString *run_id)
+                                                  const QString &source_digest, QString *run_id, bool development_test)
 {
     if (plugin.get_lifetime() == QStringLiteral("book-session")) {
         for (PluginSession *running : std::as_const(m_Sessions)) {
@@ -57,6 +58,7 @@ PluginSession *PluginSessionManager::StartSession(const Plugin &plugin, QString 
     session->setQuiet(quiet);
     if (!snippet_path.isEmpty()) session->setSnippetPath(snippet_path);
     session->setSnippetReadOnly(snippet_read_only);
+    session->setDevelopmentTest(development_test);
     const QUuid id = session->SessionId();
     connect(session, &PluginSession::Ended, this, [this, id]() {
         PluginSession *finished = m_Sessions.take(id);
@@ -144,14 +146,41 @@ bool PluginSessionManager::RunSnippetDetailed(const QString &script, SnippetRunO
                           nullptr, outcome);
 }
 
+bool PluginSessionManager::RunDevelopmentTest(const Plugin &plugin, const QString &sourceDigest,
+                                               SnippetRunOutcome *outcome, QString *error, int timeoutMs,
+                                               const std::function<bool()> &cancelled)
+{
+    if (outcome) *outcome = {};
+    if (cancelled && cancelled()) {
+        if (error) *error = tr("The development test was cancelled.");
+        return false;
+    }
+    PluginSession *session = StartSession(plugin, error, true, {}, false,
+                                          PluginLogging::Origin::Agent, sourceDigest,
+                                          outcome ? &outcome->runId : nullptr, true);
+    if (!session) return false;
+    const quint64 initialRevision = session->BookRevision();
+    const bool passed = WaitForSession(session, nullptr, nullptr, nullptr, error, timeoutMs,
+                                       nullptr, outcome, cancelled);
+    if (outcome && outcome->liveBookRevision != 0) {
+        outcome->bookChanged = outcome->liveBookRevision != initialRevision;
+    }
+    return passed;
+}
+
 bool PluginSessionManager::WaitForSession(PluginSession *session, QString *status, QString *plugin_type,
                                           int *validation_error_count, QString *error, int timeout_ms,
-                                          QString *output, SnippetRunOutcome *outcome)
+                                          QString *output, SnippetRunOutcome *outcome,
+                                          const std::function<bool()> &cancelled)
 {
     QEventLoop loop;
+    const QPointer<PluginSession> live = session;
     bool timed_out = false;
     QString completed_status;
     QString completed_message;
+    connect(session, &QObject::destroyed, &loop, [&]() {
+        loop.quit();
+    });
     connect(session, &PluginSession::Ended, &loop, [&]() {
         completed_status = session->Status();
         completed_message = session->FinishMessage();
@@ -171,6 +200,7 @@ bool PluginSessionManager::WaitForSession(PluginSession *session, QString *statu
             outcome->output = session->CapturedOutput();
             outcome->exitCode = session->ExitCode();
             outcome->bookChanged = session->SnippetMutated();
+            outcome->liveBookRevision = session->BookRevision();
         }
         loop.quit();
     });
@@ -178,14 +208,25 @@ bool PluginSessionManager::WaitForSession(PluginSession *session, QString *statu
     timeout.setSingleShot(true);
     connect(&timeout, &QTimer::timeout, &loop, [&]() {
         timed_out = true;
-        session->CancelForTimeout();
+        if (live) live->CancelForTimeout();
     });
     timeout.start(qMax(1, timeout_ms));
+    QTimer stop;
+    if (cancelled) {
+        connect(&stop, &QTimer::timeout, &loop, [&]() {
+            if (cancelled()) {
+                stop.stop();
+                if (live) live->Cancel();
+            }
+        });
+        stop.start(50);
+    }
     loop.exec();
     if (timed_out) {
         if (error) *error = tr("Live plugin timed out.");
         return false;
     }
+    if (completed_status.isEmpty() && error) *error = tr("The plugin target closed.");
     if (completed_status != QStringLiteral("success") && error
         && !completed_message.isEmpty()) {
         *error = completed_message;

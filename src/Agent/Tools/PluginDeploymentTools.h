@@ -8,5 +8,8 @@
 
 namespace SigilAgent {
 class ToolRegistry;
-void registerPluginDeploymentTools(ToolRegistry *registry);
+class AgentCancellation;
+class SigilBookWorkspace;
+void registerPluginDeploymentTools(ToolRegistry *registry, SigilBookWorkspace *workspace = nullptr,
+                                   AgentCancellation *cancellation = nullptr);
 } // namespace SigilAgent

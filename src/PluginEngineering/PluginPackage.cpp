@@ -248,23 +248,30 @@ bool copyTree(const Tree &tree, const QString &destination)
 Manifest readManifest(const QString &directory)
 {
     Manifest result;
-    const auto fail = [&]() {
-        result.result = failure(QStringLiteral("INVALID_MANIFEST"), QStringLiteral("plugin.xml is invalid or unsupported on this platform."));
+    QFile file(QDir(directory).filePath(QStringLiteral("plugin.xml")));
+    QXmlStreamReader xml(&file);
+    QString field = QStringLiteral("plugin");
+    const auto fail = [&](const QString &detail) {
+        result.result = failure(QStringLiteral("INVALID_MANIFEST"), QStringLiteral("plugin.xml: %1").arg(detail));
+        result.result.data = {{"field", field}, {"line", xml.lineNumber()}, {"column", xml.columnNumber()}};
         return result;
     };
-    QFile file(QDir(directory).filePath(QStringLiteral("plugin.xml")));
-    if (file.size() > 1024 * 1024 || !file.open(QIODevice::ReadOnly)) return fail();
-    QXmlStreamReader xml(&file);
-    while (!xml.atEnd() && !xml.isStartElement()) {
-        if (xml.readNext() == QXmlStreamReader::DTD) return fail();
+    if (file.size() > 1024 * 1024 || !file.open(QIODevice::ReadOnly)) {
+        return fail(QStringLiteral("The manifest is unreadable or exceeds 1 MiB."));
     }
-    if (!xml.isStartElement() || xml.name() != QLatin1String("plugin")) return fail();
+    while (!xml.atEnd() && !xml.isStartElement()) {
+        if (xml.readNext() == QXmlStreamReader::DTD) return fail(QStringLiteral("Do not declare a DTD."));
+    }
+    if (!xml.isStartElement() || xml.name() != QLatin1String("plugin")) return fail(QStringLiteral("Use <plugin> as the root element."));
     while (xml.readNextStartElement()) {
         const QString key = xml.name().toString();
+        field = key;
         if (key == QLatin1String("api")) {
             const int version = xml.attributes().value(QLatin1String("version")).toInt();
             const QString interface = xml.attributes().value(QLatin1String("interface")).toString();
-            if ((version != 1 && version != 2) || (version == 2 && interface != QLatin1String("live"))) return fail();
+            if ((version != 1 && version != 2) || (version == 2 && interface != QLatin1String("live"))) {
+                return fail(QStringLiteral("Use <api version=\"2\" interface=\"live\"/> for Live v2, or omit <api> for Legacy v1."));
+            }
             result.plugin.set_api(version, interface);
             xml.skipCurrentElement();
         } else if (key == QLatin1String("events") || key == QLatin1String("permissions")) {
@@ -292,11 +299,36 @@ Manifest readManifest(const QString &directory)
         else xml.skipCurrentElement();
     }
     while (!xml.atEnd()) xml.readNext();
+    if (xml.hasError()) {
+        if (field == QLatin1String("engine")) {
+            return fail(QStringLiteral("<engine> contains text such as python3 for Live v2 or python3.4 for Legacy v1."));
+        }
+        return fail(xml.errorString().left(240));
+    }
+    if (result.plugin.get_name().trimmed().isEmpty() || result.plugin.get_name().size() > 256) {
+        field = QStringLiteral("name");
+        return fail(QStringLiteral("Provide a nonempty plugin name of up to 256 characters."));
+    }
+    if (!QStringList{"edit", "input", "output", "validation"}.contains(result.plugin.get_type())) {
+        field = QStringLiteral("type");
+        return fail(QStringLiteral("Use edit, input, output or validation as the plugin type."));
+    }
+    if (!Plugin::SupportedEngines().contains(result.plugin.get_engine())) {
+        field = QStringLiteral("engine");
+        return fail(QStringLiteral("Use python3 for Live v2 or python3.4 for Legacy v1."));
+    }
+    if (!result.plugin.isvalid()) {
+        field = QStringLiteral("oslist");
+        return fail(QStringLiteral("The manifest excludes this operating system."));
+    }
+    if (result.plugin.get_version().size() > 128) {
+        field = QStringLiteral("version");
+        return fail(QStringLiteral("The plugin version exceeds 128 characters."));
+    }
     const QFileInfo entry(QDir(directory).filePath(QStringLiteral("plugin.py")));
-    if (xml.hasError() || !result.plugin.isvalid() || result.plugin.get_name().size() > 256
-        || result.plugin.get_version().size() > 128 || !entry.isFile() || unsafeLink(entry)
-        || !QStringList{"edit", "input", "output", "validation"}.contains(result.plugin.get_type())) {
-        return fail();
+    if (!entry.isFile() || unsafeLink(entry)) {
+        field = QStringLiteral("plugin.py");
+        return fail(QStringLiteral("The archive needs a regular plugin.py next to its manifest."));
     }
     return result;
 }
@@ -370,7 +402,11 @@ Result buildArtifact(const QString &prefsRoot, const QString &source, const QStr
     }
     const QString digest = fileDigest(zip);
     if (digest.isEmpty()) return failure(QStringLiteral("ARTIFACT_WRITE_FAILED"), QStringLiteral("Could not hash the built ZIP."));
-    const QString publishedZip = root.filePath(digest + QStringLiteral(".zip"));
+    const QDir delivery(root.filePath(digest));
+    if (!delivery.mkpath(QStringLiteral("."))) {
+        return failure(QStringLiteral("ARTIFACT_WRITE_FAILED"), QStringLiteral("Could not create the artifact delivery directory."));
+    }
+    const QString publishedZip = delivery.filePath(id + QStringLiteral(".zip"));
     if (fileDigest(publishedZip) != digest && !QFile::rename(zip, publishedZip)
         && fileDigest(publishedZip) != digest) {
         return failure(QStringLiteral("ARTIFACT_WRITE_FAILED"), QStringLiteral("Could not save the verified ZIP."));
@@ -383,6 +419,7 @@ Result buildArtifact(const QString &prefsRoot, const QString &source, const QStr
     result.data.insert("source_directory", sourceInfo.absoluteFilePath());
     result.data.insert("selected_files", QJsonArray::fromStringList(selected));
     result.data.insert("zip_name", QString(id + QStringLiteral(".zip")));
+    result.data.insert("zip_path", publishedZip);
     result.data.insert("verification", QStringLiteral("archive_verified"));
     result.data.insert("test_report_id", QJsonValue(QJsonValue::Null));
     if (!dependencyDigest.isEmpty()) result.data.insert("dependency_lock_digest", dependencyDigest);
@@ -400,11 +437,16 @@ Result inspectArtifact(const QString &prefsRoot, const QString &artifactDigest, 
     }
     const QDir root = artifacts(prefsRoot);
     QFile manifest(root.filePath(artifactDigest + QStringLiteral(".json")));
-    const QString zip = root.filePath(artifactDigest + QStringLiteral(".zip"));
     if (manifest.size() > 4 * 1024 * 1024 || !manifest.open(QIODevice::ReadOnly)) {
         return failure(QStringLiteral("ARTIFACT_NOT_FOUND"), QStringLiteral("The artifact manifest is unavailable."));
     }
     QJsonObject meta = QJsonDocument::fromJson(manifest.readAll()).object();
+    const QString pluginId = meta.value("plugin_id").toString();
+    if (!validDirectoryName(pluginId)) {
+        return failure(QStringLiteral("ARTIFACT_STALE"), QStringLiteral("The artifact manifest has an invalid plugin ID."));
+    }
+    QString zip = root.filePath(artifactDigest + QLatin1Char('/') + pluginId + QStringLiteral(".zip"));
+    if (!QFileInfo::exists(zip)) zip = root.filePath(artifactDigest + QStringLiteral(".zip"));
     if (meta.value("artifact_digest") != artifactDigest || fileDigest(zip) != artifactDigest) {
         return failure(QStringLiteral("ARTIFACT_STALE"), QStringLiteral("The saved ZIP differs from the artifact digest."));
     }
@@ -420,7 +462,24 @@ Result inspectArtifact(const QString &prefsRoot, const QString &artifactDigest, 
         }
     }
     meta.insert("zip_path", zip);
+    QFile report(root.filePath(artifactDigest + QStringLiteral(".test.json")));
+    if (report.size() <= 4096 && report.open(QIODevice::ReadOnly)) {
+        const auto test = QJsonDocument::fromJson(report.readAll()).object();
+        if (test.value("artifact_digest") == artifactDigest
+            && test.value("source_digest") == meta.value("source_digest")) {
+            meta.insert("test_report_id", test.value("run_id"));
+            meta.insert("runtime_test", test);
+        }
+    }
     return {{}, {}, meta};
+}
+
+bool recordArtifactTest(const QString &prefsRoot, const QString &artifactDigest, const QJsonObject &report)
+{
+    const Result artifact = inspectArtifact(prefsRoot, artifactDigest, false);
+    if (!artifact.ok() || report.value("source_digest") != artifact.data.value("source_digest")
+        || report.value("artifact_digest") != artifactDigest || report.value("run_id").toString().isEmpty()) return false;
+    return writeJson(artifacts(prefsRoot).filePath(artifactDigest + QStringLiteral(".test.json")), report);
 }
 
 Result exportArtifact(const QString &prefsRoot, const QString &artifactDigest, const QString &destination)

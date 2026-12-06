@@ -1,0 +1,39 @@
+---
+name: plugin-engineering
+version: 1
+description: Create, update and test Sigil plugins for the open Book. Use for 编写插件, 插件 API, 插件升级, and plugin development.
+triggers: [插件, 外掛, plugin, plugins, live v2, legacy v1]
+requires_capabilities: [plugin.api.search, plugin.project.create, plugin.fs.write, plugin.package.build, plugin.test.run]
+allowed-tools: [plugin.api.search, plugin.api.read, plugin.env.probe, plugin.project.create, plugin.project.list, plugin.project.import, plugin.fs.list, plugin.fs.read, plugin.fs.write, plugin.test.run, plugin.package.build, plugin.release.inspect, plugin.install, plugin.update, plugin.version.list]
+requires_book: true
+metadata:
+  sigil.category: "plugin"
+---
+
+# Plugin development
+
+1. New plugins target Live v2. Select Legacy v1 for explicit upstream
+   compatibility. Query the local API reference (for example, search
+   `Resource` or `read_many` in `live-v2`). Probe package imports when needed.
+2. Use `plugin.project.list` to resume an existing project or
+   `plugin.project.import` for an installed plugin. For new work, use
+   `plugin.project.create`. The host supplies the temporary workspace and
+   starter manifest. Reserve a path picker for an actual external input or a
+   user-specified destination. Use `plugin.fs.write` for source edits.
+3. Prefer the native v2 UI API and standard library when they fit the request.
+   Match the requested outputs and scope. During API migration preserve the
+   previous counting rules, report format and other behavior unless the user
+   requests a change. Compare against the same input where possible.
+   Keep reporting logic independent of dialogs. A read-only task can use
+   `plugin.book.text_resources()` and `read_text(resource)["text"]`; do not
+   guess SDK attributes or change the EPUB just to verify a plugin.
+4. Run `plugin.test.run` for a Live v2 edit or validation candidate with a
+   read-only smoke path. The tool builds the archive and runs that candidate
+   through the real launcher on the current Book. It records the source digest
+   and run ID and skips interactive UI. A candidate that needs Book mutations
+   or UI acceptance needs a separate test. Legacy and other unsupported cases
+   can still be packaged with `plugin.package.build`.
+5. Return the usable ZIP path, the verified runtime, and the actual test status.
+   Install or update when the user asks for deployment. Creating a plugin or
+   converting it to another API is a source task. Ask about behavior changes
+   when migration cannot preserve the user's existing output.

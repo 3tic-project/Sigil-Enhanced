@@ -11,7 +11,11 @@ namespace SigilAgent
 
 PermissionAction PermissionPolicy::evaluate(AgentMode mode, const AgentToolDescriptor &tool) const
 {
-    if (tool.name == QLatin1String("plugin.package.build")
+    if (tool.name == QLatin1String("plugin.project.create")
+        || tool.name == QLatin1String("plugin.project.import")
+        || tool.name == QLatin1String("plugin.fs.write")
+        || tool.name == QLatin1String("plugin.test.run")
+        || tool.name == QLatin1String("plugin.package.build")
         || tool.name == QLatin1String("plugin.install")
         || tool.name == QLatin1String("plugin.update")
         || tool.name == QLatin1String("plugin.version.rollback")) {

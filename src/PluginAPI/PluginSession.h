@@ -71,6 +71,7 @@ public:
     void setQuiet(bool quiet);
     void setSnippetPath(const QString &path);
     void setSnippetReadOnly(bool read_only);
+    void setDevelopmentTest(bool enabled);
     QString CapturedOutput() const;
     QString CapturedStdout() const;
     QString CapturedStderr() const;
@@ -215,6 +216,7 @@ private:
     QString m_FinishMessage;
     int m_ExitCode = -1;
     bool m_SnippetReadOnly = false;
+    bool m_DevelopmentTest = false;
     bool m_SnippetMutated = false;
     QString m_SnippetPath;
     std::unique_ptr<PluginLogging::RunLog> m_RunLog;

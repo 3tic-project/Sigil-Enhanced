@@ -22,6 +22,7 @@ class Book;
 class PluginSessionManager;
 class Resource;
 class TextResource;
+namespace PluginEngineering { class ProjectStore; }
 
 namespace SigilAgent
 {
@@ -30,6 +31,9 @@ class SigilBookWorkspace : public IBookWorkspace
 {
 public:
     SigilBookWorkspace();
+    ~SigilBookWorkspace() override;
+    PluginEngineering::ProjectStore &pluginProjects();
+    PluginSessionManager *pluginSessionManager() const;
     void setBook(QSharedPointer<Book> book);
     void setPluginSessionManager(PluginSessionManager *manager);
     QSharedPointer<Book> book() const;
@@ -140,6 +144,7 @@ private:
                                const QString &after_resource_id);
 
     QSharedPointer<Book> m_book;
+    std::unique_ptr<PluginEngineering::ProjectStore> m_pluginProjects;
     QString m_bookSessionId;
     PluginSessionManager *m_pluginSessions = nullptr;
     quint64 m_revision = 1;

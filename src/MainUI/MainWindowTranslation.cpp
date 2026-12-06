@@ -137,7 +137,7 @@ void MainWindow::CreateAgentTranslation()
         }
     });
     m_AgentController->setExtraTools([this, controller](SigilAgent::ToolRegistry *registry) {
-        SigilAgent::registerPluginDeploymentTools(registry);
+        SigilAgent::registerPluginDeploymentTools(registry, m_AgentWorkspace.get(), m_AgentController->cancellation());
         SigilAgent::registerTranslationTools(registry, controller, [this, controller]() {
             const QString session = m_AgentController->session()->id();
             const auto turns = m_AgentController->session()->eventsOf(SigilAgent::AgentEventType::UserMessage);

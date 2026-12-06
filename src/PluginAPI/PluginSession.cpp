@@ -707,6 +707,7 @@ bool PluginSession::Start(QString *error, PluginLogging::Origin origin,
 {
     const bool snippet = !m_SnippetPath.isEmpty();
     const QString runtime = snippet ? QStringLiteral("snippet")
+        : m_DevelopmentTest ? QStringLiteral("candidate-live-v2")
         : m_Plugin.get_declared_runtime() == Plugin::LiveRuntime ? QStringLiteral("live-v2")
                                                                : QStringLiteral("live-v2-compat");
     QJsonObject details {
@@ -900,6 +901,11 @@ int PluginSession::ExitCode() const { return m_ExitCode; }
 quint64 PluginSession::BookRevision() const { return m_BookRevision; }
 bool PluginSession::SnippetMutated() const { return m_SnippetMutated; }
 
+void PluginSession::setDevelopmentTest(bool enabled)
+{
+    m_DevelopmentTest = enabled;
+}
+
 QString PluginSession::RunLogId() const
 {
     return m_RunLog ? m_RunLog->id() : QString();
@@ -933,10 +939,11 @@ void PluginSession::CaptureProcessOutput()
     }
     const QString out = rawOut.isEmpty() ? QString() : QString(m_StdoutDecoder(rawOut));
     const QString err = rawErr.isEmpty() ? QString() : QString(m_StderrDecoder(rawErr));
+    const bool bounded = snippet || m_DevelopmentTest;
     constexpr int kMaxCapturedSnippetUnits = 32768;
     if (!out.isEmpty()) {
         m_CapturedStdoutLength += out.size();
-        if (snippet) {
+        if (bounded) {
             appendBoundedOutput(&m_CapturedStdout, out, kMaxCapturedSnippetUnits);
             appendBoundedOutput(&m_CapturedOutput, out, kMaxCapturedSnippetUnits);
         } else {
@@ -947,7 +954,7 @@ void PluginSession::CaptureProcessOutput()
     }
     if (!err.isEmpty()) {
         m_CapturedStderrLength += err.size();
-        if (snippet) {
+        if (bounded) {
             appendBoundedOutput(&m_CapturedStderr, err, kMaxCapturedSnippetUnits);
             appendBoundedOutput(&m_CapturedOutput, err, kMaxCapturedSnippetUnits);
         } else {
@@ -967,12 +974,12 @@ void PluginSession::ScheduleEnded()
 
 void PluginSession::Cancel()
 {
-    if (m_LogOutcome.isEmpty() && (!m_Ending || !m_SnippetPath.isEmpty())) {
+    if (m_LogOutcome.isEmpty() && (!m_Ending || (!m_SnippetPath.isEmpty() || m_DevelopmentTest))) {
         m_LogOutcome = QStringLiteral("cancelled");
     }
     m_StoppingProcess = true;
     if (m_Ending) {
-        if (!m_SnippetPath.isEmpty() && m_Process->state() != QProcess::NotRunning) {
+        if ((!m_SnippetPath.isEmpty() || m_DevelopmentTest) && m_Process->state() != QProcess::NotRunning) {
             m_Status = QStringLiteral("cancelled");
             m_Process->kill();
         }
@@ -1051,7 +1058,7 @@ void PluginSession::ProcessFinished(int exit_code, QProcess::ExitStatus exit_sta
     }
     CaptureProcessOutput();
     if (m_Ending) {
-        if (!m_SnippetPath.isEmpty()) {
+        if (!m_SnippetPath.isEmpty() || m_DevelopmentTest) {
             if ((exit_status == QProcess::CrashExit || exit_code != 0)
                 && m_Status == QStringLiteral("success")) {
                 m_Status = QStringLiteral("failed");
@@ -1121,14 +1128,20 @@ void PluginSession::Dispatch(const QJsonObject &request)
         return;
     }
 
-    if (m_SnippetReadOnly && (method.startsWith(QLatin1String("transaction."))
+    if ((m_SnippetReadOnly || m_DevelopmentTest) && (method.startsWith(QLatin1String("transaction."))
                               || method.startsWith(QLatin1String("input."))
                               || method.startsWith(QLatin1String("output."))
                               || method == QLatin1String("editor.applyEdits")
                               || method == QLatin1String("editor.replaceSelection")
                               || method == QLatin1String("editor.insertText"))) {
         RespondError(id, PluginApi::PermissionDenied,
-                     QStringLiteral("Read-only Python snippets cannot modify the book"));
+                     QStringLiteral("Read-only Python runs cannot modify the book"));
+        return;
+    }
+    if (m_DevelopmentTest && method.startsWith(QLatin1String("editor."))
+        && method != QLatin1String("editor.getState") && method != QLatin1String("editor.getSelection")
+        && method != QLatin1String("editor.getOpenTabs")) {
+        RespondError(id, PluginApi::PermissionDenied, QStringLiteral("A development test cannot change the active editor."));
         return;
     }
 
@@ -1314,7 +1327,7 @@ void PluginSession::Dispatch(const QJsonObject &request)
             }
             results.append(ValidationResult(result_type, book_path, line, character, message));
         }
-        m_MainWindow->SetValidationResults(results);
+        if (!m_DevelopmentTest) m_MainWindow->SetValidationResults(results);
         m_ValidationErrorCount = error_count;
         Respond(id, QJsonObject {{ QStringLiteral("accepted"), results.size() }});
     } else if (method == QStringLiteral("archive.listFiles")) {
@@ -3924,8 +3937,8 @@ void PluginSession::Dispatch(const QJsonObject &request)
             RespondError(id, -32602, QStringLiteral("Status message or duration is invalid"));
             return;
         }
-        m_MainWindow->statusBar()->showMessage(message, duration);
-        Respond(id, QJsonObject {{ QStringLiteral("shown"), true }});
+        if (!m_DevelopmentTest) m_MainWindow->statusBar()->showMessage(message, duration);
+        Respond(id, QJsonObject {{ QStringLiteral("shown"), !m_DevelopmentTest }});
     } else if (method == QStringLiteral("ui.showMessage")) {
         const QString title = params.value(QStringLiteral("title"))
             .toString(m_Plugin.get_name());
@@ -3935,6 +3948,10 @@ void PluginSession::Dispatch(const QJsonObject &request)
             || (level != QStringLiteral("info") && level != QStringLiteral("warning")
                 && level != QStringLiteral("error"))) {
             RespondError(id, -32602, QStringLiteral("Message parameters are invalid"));
+            return;
+        }
+        if (m_DevelopmentTest) {
+            Respond(id, QJsonObject {{ QStringLiteral("shown"), false }});
             return;
         }
         QScopedValueRollback<bool> modal_scope(m_InRequest, false);
@@ -3954,6 +3971,10 @@ void PluginSession::Dispatch(const QJsonObject &request)
             RespondError(id, -32602, QStringLiteral("Confirmation parameters are invalid"));
             return;
         }
+        if (m_DevelopmentTest) {
+            Respond(id, QJsonObject {{ QStringLiteral("confirmed"), false }});
+            return;
+        }
         QScopedValueRollback<bool> modal_scope(m_InRequest, false);
         const bool confirmed = QMessageBox::question(
             m_MainWindow, title, message, QMessageBox::Yes | QMessageBox::No,
@@ -3971,6 +3992,10 @@ void PluginSession::Dispatch(const QJsonObject &request)
             || (!suggested_name.isEmpty()
                 && QFileInfo(suggested_name).fileName() != suggested_name)) {
             RespondError(id, -32602, QStringLiteral("File dialog parameters are invalid"));
+            return;
+        }
+        if (m_DevelopmentTest) {
+            Respond(id, QJsonObject {{ QStringLiteral("path"), QJsonValue() }});
             return;
         }
         const QString current_path = m_MainWindow->GetCurrentFilePath();
@@ -4370,7 +4395,7 @@ void PluginSession::Finish(const QString &status, const QString &message)
     CaptureProcessOutput();
     if (m_Process->state() == QProcess::NotRunning) {
         ScheduleEnded();
-    } else if (m_SnippetPath.isEmpty()) {
+    } else if (m_SnippetPath.isEmpty() && !m_DevelopmentTest) {
         // session.finish can arrive just before the launcher flushes its final
         // output and exits. Let the process close before publishing the log.
         QTimer::singleShot(1000, this, [this]() {

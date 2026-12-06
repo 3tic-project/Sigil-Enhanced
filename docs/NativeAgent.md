@@ -733,22 +733,31 @@ Agent 专用工具，不在公共 `sigil.*` MCP catalog 中。
 在 **Plugins → Plugin Logs** 的筛选框中输入该 ID，即可查看对应的运行记录、
 stdout、stderr 和宿主终态。
 
-## 插件打包、部署与回滚
+## 插件开发、打包与部署
 
-在 Edit 或 Auto 模式中，可让 Agent 从已有源码目录打包，以及按任务要求安装、更新或回滚。
-工作流使用以下工具。
+在 Edit 或 Auto 模式中，Agent 可以直接为当前 EPUB 创建插件工程。临时工程由书籍窗口持有，
+放在展开 EPUB 的临时目录旁边。更换或关闭书籍后，由 Sigil 的临时目录清理机制回收源码。
+构建后返回的 ZIP 保存在用户配置目录，关闭书籍后仍可在 **Plugins → Manage Plugins** 安装。
 
 | 工具 | 用途 |
 | --- | --- |
-| `plugin.package.build` | 根据已有插件目录和可选文件清单生成 ZIP，返回 `artifact_digest` |
-| `plugin.release.inspect` | 检查 ZIP、源码摘要和依赖锁是否仍匹配 |
-| `plugin.install` | 用构建产物摘要安装新插件 |
-| `plugin.version.list` | 用安装目录名查询当前摘要和历史 `version_id` |
-| `plugin.update` | 提交产物摘要和当前安装摘要，更新并保存原版本 |
-| `plugin.version.rollback` | 提交历史版本 ID 和当前安装摘要，恢复代码和插件偏好 |
+| `plugin.project.create` | 新建带清单和入口的工程，默认 Live v2。需要上游兼容时显式指定 `legacy-v1` |
+| `plugin.project.list` / `plugin.project.import` | 续用当前书籍的工程，或复制已安装插件以便修改 |
+| `plugin.fs.list` / `plugin.fs.read` / `plugin.fs.write` | 按工程 ID 查看和编辑相对路径；写入校验工程 revision |
+| `plugin.api.search` / `plugin.api.read` | 查询随应用附带的 v1、v2、OpenRPC 和 Python 库资料 |
+| `plugin.env.probe` | 通过当前配置的 Live Python 查询版本和模块可发现性 |
+| `plugin.test.run` | 构建并通过真实 Live launcher 运行同一个候选 ZIP，读取当前 EPUB 的内存内容 |
+| `plugin.package.build` / `plugin.release.inspect` | 构建 ZIP 或核对 ZIP、源摘要和已有运行证据 |
+| `plugin.install` / `plugin.update` | 按用户目标安装或升级。升级对照当前安装摘要 |
+| `plugin.version.list` / `plugin.version.rollback` | 查找历史版本，恢复代码和插件偏好 |
 
-在 Ask 和 Plan 模式中可查询产物和历史。运行中的插件返回 `PLUGIN_BUSY`，可在它运行结束后重试。
-部署结果的 `run_id` 可在 **Plugins → Plugin Logs** 查看。插件功能通过独立的真实运行验证。
+`plugin.test.run` 支持 Live v2 的 edit 和 validation command 插件。测试拒绝 Book 写入，
+跳过插件的模态显示并取消文件选择，记录退出码、输出、源码摘要和 run ID。正式交互界面、
+写入行为、Legacy v1 和其他插件类型需要相应的实际验收。Agent 管理的安装会校验工程是否
+仍与归档一致；关闭书籍清理工程后，可以通过常规插件管理器安装返回的独立 ZIP。
+
+在 Ask 和 Plan 模式中可查询文档和历史。仅编写插件时，Agent 返回 ZIP、源码版本和验证
+结果；在用户要求部署时执行安装或更新。运行中的插件返回 `PLUGIN_BUSY`。
 [插件打包和版本历史](LivePythonPluginAPI.md#build-deploy-and-restore-plugins)
 
 ## 导出

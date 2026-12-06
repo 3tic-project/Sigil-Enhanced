@@ -40,8 +40,9 @@ API，因此只能安装和运行可信插件；本地 socket 鉴权不是操作
 
 ### 新旧运行时兼容
 
-插件管理器为每个插件保存 `Legacy (v1)` 或 `Live (v2)` 选择，默认仍为 Legacy。原生 v2
-插件通过 `<api version="2" interface="live" />` 声明 Live 接口。未声明 v2 的旧 `edit`
+插件管理器按清单选择运行时，用户可以在管理器中覆盖该选择。没有 v2 声明的旧插件
+默认使用 Legacy。Agent 新建临时工程默认使用原生 Live v2，并生成
+`<api version="2" interface="live" />`。未声明 v2 的旧 `edit`
 插件也可在管理器中选择 Live，此时 launcher 提供 RPC-backed `CompatBookContainer`，保留旧
 入口与公开 API；成功时提交隐式事务，非零返回、异常、取消、崩溃或提交失败时回滚。
 
@@ -55,6 +56,8 @@ Automate 共用同一运行时选择；Automate 会等待 Live command 完成，
 ### `Resource`
 
 属性：`id`、`book_path`、`media_type`、`resource_type`、`revision`、`loaded`。
+`Resource.id` 是 SDK 对象属性。原始 RPC 记录使用 `resource_id`，例如
+`plugin.book.read_many([...])` 返回的字典中读取 `row["resource_id"]`。
 `id` 只在当前 Book Session 内稳定；跨 Book 保存引用时应保存 `book_path` 并重新
 `resolve_path()`。
 
@@ -112,7 +115,7 @@ Automate 共用同一运行时选择；Automate 会等待 Live command 完成，
 | `read_text(resource)` | `text` 与 `revision`。 |
 | `read_text_range(resource, start=0, max_utf16_units=1024 * 1024)` | 按 UTF-16 范围有界读取文本、revision 与续读位置。 |
 | `read_many_page(resources, cursor=None)` | 读取一页最多 100 个指定资源并保留宿主 `next_cursor`，供协议适配层使用。 |
-| `read_many(resources)` | 最多 100 个文本资源；SDK 自动跟随 6 MiB 响应预算的 continuation。 |
+| `read_many(resources)` | 最多 100 个文本资源。返回字典列表，每项含 `resource_id`、`text`、`revision`，跳过无法解析的资源。SDK 自动继续 6 MiB 的响应分页，超大单文件用 `read_text_range`。 |
 | `read_binary(resource)` | 最多 5 MiB 的 bytes 数据与 revision。 |
 | `open_binary(resource)` | 二进制资源的分块 `BinaryReader` 快照。 |
 | `materialize_temporary(resource=None, book_path=None)` | 将一个实时资源复制到 Session 私有临时目录。 |

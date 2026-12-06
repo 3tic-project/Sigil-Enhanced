@@ -707,6 +707,8 @@ set( MISC_FILES
     Misc/Plugin.h
     PluginEngineering/PluginPackage.cpp
     PluginEngineering/PluginPackage.h
+    PluginEngineering/PluginProject.cpp
+    PluginEngineering/PluginProject.h
     PluginEngineering/PluginDeployment.cpp
     PluginEngineering/PluginDeployment.h
     Misc/PluginDB.cpp

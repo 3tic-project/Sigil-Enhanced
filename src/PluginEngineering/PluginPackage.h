@@ -52,6 +52,7 @@ Result buildArtifact(const QString &prefsRoot, const QString &source, const QStr
                      const QString &apiFingerprint = {}, const QString &origin = {},
                      const QString &expectedSourceDigest = {});
 Result inspectArtifact(const QString &prefsRoot, const QString &artifactDigest, bool checkSource);
+bool recordArtifactTest(const QString &prefsRoot, const QString &artifactDigest, const QJsonObject &report);
 Result exportArtifact(const QString &prefsRoot, const QString &artifactDigest, const QString &destination);
 
 } // namespace PluginEngineering

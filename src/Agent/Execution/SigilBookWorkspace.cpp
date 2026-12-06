@@ -6,6 +6,8 @@
 
 #include "Agent/Execution/SigilBookWorkspace.h"
 
+#include "PluginEngineering/PluginProject.h"
+
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
@@ -154,8 +156,25 @@ SigilBookWorkspace::SigilBookWorkspace() :
 {
 }
 
+SigilBookWorkspace::~SigilBookWorkspace() = default;
+
+PluginEngineering::ProjectStore &SigilBookWorkspace::pluginProjects()
+{
+    if (!m_pluginProjects) {
+        m_pluginProjects = std::make_unique<PluginEngineering::ProjectStore>(
+            m_book ? m_book->GetFolderKeeper()->GetFullPathToMainFolder() : QString());
+    }
+    return *m_pluginProjects;
+}
+
+PluginSessionManager *SigilBookWorkspace::pluginSessionManager() const
+{
+    return m_pluginSessions;
+}
+
 void SigilBookWorkspace::setBook(QSharedPointer<Book> book)
 {
+    m_pluginProjects.reset();
     if (m_transaction) {
         m_transaction->Clear();
         m_transaction.reset();

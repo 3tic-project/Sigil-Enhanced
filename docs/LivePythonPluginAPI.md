@@ -563,11 +563,15 @@ excludes hidden files, tests, fixtures, EPUBs, caches, logs and common local
 credential files. An Agent can pass an explicit list of eligible relative paths.
 
 Managed artifacts live in `plugin-artifacts/` under the preferences directory.
+New builds return a durable `<plugin-id>.zip` below the archive digest. The
+Agent's build and smoke-test tools accept the ID of a temporary Book project.
 Their manifests record archive and source SHA-256 digests, target runtime,
 builder and host API fingerprint, and dependency-lock digest when present.
 Source or lock-file edits require a fresh build before managed installation or
 export. Archive verification checks package integrity and the manifest. Actual
 plugin behavior is verified by running fixtures against the target runtime.
+The Live v2 development smoke test binds its result to the candidate digest
+and run ID and skips interactive presentation.
 
 Manage Plugins and Agent deployment tools use the same installer. It verifies a
 staged candidate before switching directories, refreshes the plugin registry
@@ -610,12 +614,30 @@ The shared infrastructure covers local run history, Live RPC and compensation
 traces, and active Agent sampling with tool-call continuation.
 [Native Agent interaction](NativeAgent.md#运行中的取样)
 
-Agent log query tools, external directory enumeration, project workspaces
-and automated fixture coordination are subsequent phases. A Live test can already point `Plugin::set_root_path` at a disposable
-candidate directory. The Legacy GUI runner resolves the installed name via
-PluginDB, so a Legacy engineering verifier needs its own runtime target and
-preferences. The packaged application will also need a local API index for
-engineering tools to query.
+Temporary authoring workspaces now share the Book's workspace parent, with
+source edits, local reference lookup and Live v2 command smoke tests available
+to the Agent. Durable multi-book projects, Agent log queries, external directory
+enumeration and write-capable fixture coordination are subsequent phases. The
+Live launcher uses `Plugin::set_root_path` to run from a disposable candidate
+directory. The Legacy GUI runner resolves the installed name via PluginDB, so a
+Legacy engineering verifier needs its own runtime target and preferences.
+
+### Ruby authoring trace follow-up
+
+The supplied two-turn trace recorded 43 tool calls, including 26 generic Python
+runs and one manual path selection. The first candidate used Legacy v1. One
+probe guessed a nonexistent `Resource.resource_id` attribute and the first
+build used a nested `engine` element. The second turn switched to v2, verified
+parts of the logic with UI stubs and changed the whole-word count from 999 to
+997. Both versions were deployed even though the requests asked for source
+creation and migration.
+
+The authoring workflow now generates a v2 manifest and temporary project,
+publishes field-specific manifest errors, exposes the local SDK and Python
+references, and records read-only evidence from the real candidate launcher.
+The engineering skill keeps packaging and deployment intent distinct and calls
+for preserving behavior during migration. The trace itself contains no
+installed-candidate launcher validation.
 
 ## Verification
 

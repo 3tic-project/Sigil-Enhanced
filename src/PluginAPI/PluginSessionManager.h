@@ -33,6 +33,7 @@ struct SnippetRunOutcome {
     QString output;
     int exitCode = -1;
     bool bookChanged = false;
+    quint64 liveBookRevision = 0;
 };
 
 class PluginSessionManager : public QObject
@@ -54,6 +55,9 @@ public:
     bool RunSnippetDetailed(const QString &script, SnippetRunOutcome *outcome,
                             QString *error = nullptr, int timeout_ms = 30 * 1000,
                             bool read_only = false);
+    bool RunDevelopmentTest(const Plugin &plugin, const QString &sourceDigest,
+                            SnippetRunOutcome *outcome, QString *error, int timeoutMs,
+                            const std::function<bool()> &cancelled);
     bool AcquireWriter(const QUuid &session_id);
     void ReleaseWriter(const QUuid &session_id);
     void StopAll();
@@ -73,10 +77,12 @@ private:
                                 const QString &snippet_path = QString(),
                                 bool snippet_read_only = false,
                                 PluginLogging::Origin origin = PluginLogging::Origin::Host,
-                                const QString &source_digest = {}, QString *run_id = nullptr);
+                                const QString &source_digest = {}, QString *run_id = nullptr,
+                                bool development_test = false);
     bool WaitForSession(PluginSession *session, QString *status, QString *plugin_type,
                         int *validation_error_count, QString *error, int timeout_ms,
-                        QString *output, SnippetRunOutcome *outcome = nullptr);
+                        QString *output, SnippetRunOutcome *outcome = nullptr,
+                        const std::function<bool()> &cancelled = {});
 
     MainWindow *m_MainWindow;
     TabManager *m_TabManager;

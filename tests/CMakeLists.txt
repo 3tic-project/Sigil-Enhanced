@@ -1710,6 +1710,11 @@ if(APPLE AND CMAKE_GENERATOR STREQUAL "Ninja" AND CMAKE_BUILD_TYPE STREQUAL "Deb
                 ${CMAKE_BINARY_DIR}
     )
     set_tests_properties(agent_workspace_package_integration PROPERTIES TIMEOUT 90 RUN_SERIAL TRUE)
+    add_test(NAME agent_plugin_development_integration
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/run_agent_plugin_development_integration.py
+                ${CMAKE_BINARY_DIR}
+    )
+    set_tests_properties(agent_plugin_development_integration PROPERTIES TIMEOUT 100 RUN_SERIAL TRUE)
     add_test(NAME agent_interaction_integration
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/run_agent_interaction_integration.py
                 ${CMAKE_BINARY_DIR}
