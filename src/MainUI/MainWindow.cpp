@@ -91,6 +91,7 @@
 #include "Dialogs/ManageAutomation.h"
 #include "Dialogs/MetaEditor.h"
 #include "Dialogs/PluginRunner.h"
+#include "Dialogs/PluginLogsDialog.h"
 #include "Dialogs/Preferences.h"
 #include "Dialogs/RegexWorkbenchDialog.h"
 #include "Dialogs/RepoLog.h"
@@ -364,6 +365,15 @@ MainWindow::MainWindow(const QString &openfilepath,
     m_automateLists(QStringList())
 {
     ui.setupUi(this);
+    auto *pluginLogs = ui.menuPlugins->addAction(tr("Plugin Logs"));
+    pluginLogs->setObjectName(QStringLiteral("actionPluginLogs"));
+    connect(pluginLogs, &QAction::triggered, this, [this]() {
+        auto *dialog = findChild<PluginLogsDialog *>();
+        if (!dialog) dialog = new PluginLogsDialog(this);
+        dialog->show();
+        dialog->raise();
+        dialog->activateWindow();
+    });
     // Telling Qt to delete this window
     // from memory when it is closed
     setAttribute(Qt::WA_DeleteOnClose);
@@ -512,7 +522,7 @@ bool MainWindow::Automate(const QStringList &commands)
 
         if (plugin_names.contains(cmd)) {
             QString plugin_error;
-            success = ExecutePluginByName(cmd, true, &plugin_type,
+            success = ExecutePluginByName(cmd, true, PluginLogging::Origin::Automation, &plugin_type,
                                           &validation_error_count, &plugin_error);
             if (!plugin_error.isEmpty()) m_AutomateLog << plugin_error;
             // plugin done rubnning clear any set plugin parameter
@@ -1859,6 +1869,7 @@ void MainWindow::launchExternalXEditor()
 }
 
 bool MainWindow::ExecutePluginByName(const QString &plugin_name, bool wait_for_completion,
+                                     PluginLogging::Origin origin,
                                      QString *plugin_type, int *validation_error_count,
                                      QString *error)
 {
@@ -1877,10 +1888,11 @@ bool MainWindow::ExecutePluginByName(const QString &plugin_name, bool wait_for_c
             return m_PluginSessionManager->RunPluginAndWait(
                 *plugin, &status, plugin_type, validation_error_count, error);
         }
-        return m_PluginSessionManager->StartPlugin(*plugin, error);
+        return m_PluginSessionManager->StartPlugin(*plugin, error, origin);
     }
 
     PluginRunner runner(m_TabManager, this);
+    runner.setLogOrigin(origin);
     runner.exec(plugin_name);
     if (plugin_type) *plugin_type = runner.getPluginType();
     if (validation_error_count) *validation_error_count = runner.getValidationErrorCount();
@@ -1901,7 +1913,7 @@ void MainWindow::runPlugin(QAction *action)
     }
 #endif
     QString error;
-    if (!ExecutePluginByName(pname, false, nullptr, nullptr, &error)) {
+    if (!ExecutePluginByName(pname, false, PluginLogging::Origin::Menu, nullptr, nullptr, &error)) {
         Utility::DisplayStdErrorDialog(error.isEmpty() ? tr("Unable to start plugin.") : error);
     }
     qApp->processEvents();
@@ -4218,7 +4230,7 @@ void MainWindow::QuickLaunchPlugin(int i)
         QString pname = namemap.at(i);
         if (m_pluginList.contains(pname)) {
             QString error;
-            if (!ExecutePluginByName(pname, false, nullptr, nullptr, &error)) {
+            if (!ExecutePluginByName(pname, false, PluginLogging::Origin::Shortcut, nullptr, nullptr, &error)) {
                 Utility::DisplayStdErrorDialog(
                     error.isEmpty() ? tr("Unable to start plugin.") : error);
             }

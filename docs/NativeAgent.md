@@ -708,6 +708,10 @@ Native Agent 不调用 MCP，也不把 MCP 当作内部 RPC。`paragraphs.*` 与
 `toc.inspect_hierarchy` / `toc.plan_transform` / `toc.apply_transform` 当前是 Native
 Agent 专用工具，不在公共 `sigil.*` MCP catalog 中。
 
+`python.inspect` 和 `python.run` 的工具结果包含 `plugin_run_id`。
+在 **Plugins → Plugin Logs** 的筛选框中输入该 ID，即可查看对应的运行记录、
+stdout、stderr 和宿主终态。
+
 ## 导出
 
 停靠栏 **Export** 菜单：

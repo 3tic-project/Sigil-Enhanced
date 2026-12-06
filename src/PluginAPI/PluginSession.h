@@ -32,6 +32,8 @@ class Resource;
 class TabManager;
 class TextResource;
 class QTemporaryFile;
+#include "PluginLogging/PluginRunLog.h"
+
 class QTemporaryDir;
 class QTimer;
 
@@ -58,7 +60,11 @@ public:
     int ValidationErrorCount() const;
     bool IsBookSession() const;
     QString PendingInputEpubPath() const;
-    bool Start(QString *error);
+    bool Start(QString *error, PluginLogging::Origin origin,
+               const QString &source_digest);
+    QString RunLogId() const;
+    void CancelForTimeout();
+    void RecordInputLoad(bool proceed, bool loaded);
     void Cancel();
     void setQuiet(bool quiet);
     void setSnippetPath(const QString &path);
@@ -208,6 +214,11 @@ private:
     bool m_SnippetReadOnly = false;
     bool m_SnippetMutated = false;
     QString m_SnippetPath;
+    std::unique_ptr<PluginLogging::RunLog> m_RunLog;
+    QString m_LogOutcome;
+    bool m_StoppingProcess = false;
+    bool m_ObservedExit = false;
+    bool m_UnexpectedCrash = false;
 };
 
 #endif // PLUGINSESSION_H

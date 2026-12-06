@@ -224,7 +224,7 @@ if ( APPLE )
     list( APPEND LIBS_TO_LINK Qt6::UiTools )
 endif()
 
-target_link_libraries( ${PROJECT_NAME} ${LIBS_TO_LINK} )
+target_link_libraries( ${PROJECT_NAME} ${LIBS_TO_LINK} Threads::Threads )
 # Direct target builds (including IDE Build Before Run) need the external icon resources.
 add_dependencies( ${PROJECT_NAME} sigil_opencc_data main fluent material )
 target_compile_definitions( ${PROJECT_NAME} PRIVATE

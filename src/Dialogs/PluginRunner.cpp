@@ -19,6 +19,7 @@
  **  along with Sigil.  If not, see <http://www.gnu.org/licenses/>.
  **
  *************************************************************************/
+#include <QScopeGuard>
 #include <Qt>
 #include <QString>
 #include <QDir>
@@ -153,6 +154,7 @@ int PluginRunner::exec(const QString &name)
     }
 
     m_pluginName = name;
+    m_pluginVersion = plugin->get_version();
 
     // set up paths and things for the plugin and interpreter
     m_pluginsFolder = PluginDB::pluginsPath();
@@ -440,7 +442,13 @@ void PluginRunner::startPlugin()
 
     // For plugins to handle mismatches between PyQt5 and PySide6
     env.insert("SIGIL_QT_RUNTIME_VERSION", QString(qVersion()));
+    env.insert(QStringLiteral("SIGIL_LOG_LEGACY_STDERR"), QStringLiteral("1"));
     m_process.setProcessEnvironment(env);
+    m_importStatus.clear();
+    m_runLog = std::make_unique<PluginLogging::RunLog>(
+        PluginLogging::Store::application(Utility::DefinePrefsDir()),
+        m_pluginName, m_pluginVersion, QStringLiteral("legacy-v1"), m_logOrigin,
+        QJsonObject{{QStringLiteral("plugin_type"), m_pluginType}});
     m_process.start(executable, args);
     ui.statusLbl->setText(tr("Status: running"));
 
@@ -452,6 +460,8 @@ void PluginRunner::startPlugin()
 void PluginRunner::processOutput()
 {
     QByteArray newbytedata = m_process.readAllStandardOutput();
+    if (newbytedata.isEmpty()) return;
+    if (m_runLog) m_runLog->capture(PluginLogging::Stream::Stdout, newbytedata);
     ui.textEdit->insertPlainText(newbytedata);
     m_pluginOutput = m_pluginOutput + newbytedata;
 }
@@ -459,12 +469,31 @@ void PluginRunner::processOutput()
 
 void PluginRunner::pluginFinished(int exitcode, QProcess::ExitStatus exitstatus)
 {
+    processOutput();
+    processError();
+    const auto log_result = qScopeGuard([&]() {
+        if (!m_runLog) return;
+        QString status = m_importStatus;
+        if (status.isEmpty()) {
+            if (m_result == QLatin1String("cancelled")) {
+                status = QStringLiteral("cancelled");
+            } else if (exitstatus == QProcess::CrashExit) {
+                status = QStringLiteral("crashed");
+            } else if (m_result == QLatin1String("success") && exitcode == 0) {
+                status = QStringLiteral("succeeded");
+            } else {
+                status = QStringLiteral("failed");
+            }
+        }
+        m_runLog->finish(status, {{QStringLiteral("exit_code"), exitcode},
+                                  {QStringLiteral("launcher_result"), m_result}});
+    });
     // Some legacy plugins (e.g. SigilCompressImg) overwrite binary files in
     // ebook_root without using bk.writefile(). These edits are already live,
     // even if the plugin fails, is cancelled, or returns no changes in its XML.
     refreshDirectBinaryChanges();
 
-    if (exitstatus == QProcess::CrashExit) {
+    if (exitstatus == QProcess::CrashExit && m_result != QLatin1String("cancelled")) {
         ui.textEdit->append(tr("Launcher process crashed"));
         m_result = "crashed";
     }
@@ -630,6 +659,8 @@ void PluginRunner::refreshDirectBinaryChanges()
 void PluginRunner::processError()
 {
     QByteArray newbytedata = m_process.readAllStandardError();
+    if (newbytedata.isEmpty()) return;
+    if (m_runLog) m_runLog->capture(PluginLogging::Stream::Stderr, newbytedata);
     ui.textEdit->append(newbytedata);
 }
 
@@ -638,6 +669,7 @@ void PluginRunner::processError(QProcess::ProcessError error)
 {
     if (error == QProcess::FailedToStart) {
         ui.textEdit->append(tr("Plugin failed to start"));
+        if (m_runLog) m_runLog->finish(QStringLiteral("failed"), {}, m_process.errorString());
     }
     ui.okButton->setEnabled(true);
     ui.cancelButton->setEnabled(false);
@@ -676,6 +708,11 @@ void PluginRunner::cancelPlugin()
     ui.progressBar->setRange(0,100);
     ui.progressBar->reset();
 
+    if (m_runLog) {
+        processOutput();
+        processError();
+        m_runLog->finish(QStringLiteral("cancelled"));
+    }
     ui.textEdit->append(tr("Plugin cancelled"));
     ui.statusLbl->setText(tr("Status: cancelled"));
     ui.cancelButton->setEnabled(false);
@@ -978,7 +1015,9 @@ bool PluginRunner::addFiles(const QStringList &files)
                 proceed = true;
             }
             if (proceed) {
-                m_mainWindow->LoadFile(epubPath, true);
+                if (!m_mainWindow->LoadFile(epubPath, true)) m_importStatus = QStringLiteral("failed");
+            } else {
+                m_importStatus = QStringLiteral("cancelled");
             }
             return true;
         }

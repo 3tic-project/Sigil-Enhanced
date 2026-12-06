@@ -15,6 +15,7 @@
 #include <functional>
 
 #include "PluginAPI/PluginWriterLock.h"
+#include "PluginLogging/PluginRunLog.h"
 
 class MainWindow;
 class Plugin;
@@ -23,6 +24,7 @@ class TabManager;
 
 struct SnippetRunOutcome {
     QString status;
+    QString runId;
     QString message;
     QString stdoutText;
     QString stderrText;
@@ -41,7 +43,8 @@ public:
     PluginSessionManager(MainWindow *main_window, TabManager *tab_manager);
     ~PluginSessionManager() override;
 
-    bool StartPlugin(const Plugin &plugin, QString *error = nullptr);
+    bool StartPlugin(const Plugin &plugin, QString *error = nullptr,
+                     PluginLogging::Origin origin = PluginLogging::Origin::Host);
     bool RunPluginAndWait(const Plugin &plugin, QString *status, QString *plugin_type,
                           int *validation_error_count, QString *error = nullptr,
                           int timeout_ms = 30 * 60 * 1000,
@@ -68,7 +71,9 @@ private:
 
     PluginSession *StartSession(const Plugin &plugin, QString *error, bool quiet = false,
                                 const QString &snippet_path = QString(),
-                                bool snippet_read_only = false);
+                                bool snippet_read_only = false,
+                                PluginLogging::Origin origin = PluginLogging::Origin::Host,
+                                const QString &source_digest = {}, QString *run_id = nullptr);
     bool WaitForSession(PluginSession *session, QString *status, QString *plugin_type,
                         int *validation_error_count, QString *error, int timeout_ms,
                         QString *output, SnippetRunOutcome *outcome = nullptr);

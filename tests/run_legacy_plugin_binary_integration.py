@@ -1,6 +1,7 @@
 """Check legacy plugins that overwrite binary resources without bk.writefile()."""
 
 import argparse
+import json
 import os
 import pathlib
 import struct
@@ -24,6 +25,8 @@ import time
 
 def run(bk):
     scenario = os.environ["SIGIL_BINARY_SCENARIO"]
+    print("LEGACY_RUN:" + scenario, flush=True)
+    print("LEGACY_STDERR:" + scenario, file=sys.stderr, flush=True)
     target_id = "blob" if scenario == "binary" else "cover"
     target = pathlib.Path(bk._w.ebook_root) / bk.id_to_bookpath(target_id)
     original = target.read_bytes()
@@ -148,6 +151,20 @@ if __name__ == "__main__":
         parser.error("--scenario compress-plugin requires --compress-plugin-dir")
 
     def verify(path, _source, members):
+        logs = list((path.parent / "plugin-logs").glob("*/*.jsonl"))
+        assert len(logs) == len(scenarios), "Expected one persisted run per legacy process"
+        statuses = {"failed": "failed", "crashed": "crashed", "cancelled": "cancelled"}
+        pending = set(scenarios)
+        for log in logs:
+            rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+            stdout = "".join(row["message"] for row in rows if row["stream"] == "stdout")
+            stderr = "".join(row["message"] for row in rows if row["stream"] == "stderr")
+            scenario, = [case for case in pending if "LEGACY_RUN:" + case + "\n" in stdout]
+            pending.remove(scenario)
+            assert "LEGACY_STDERR:" + scenario + "\n" in stderr
+            assert rows[0]["fields"]["runtime"] == "legacy-v1"
+            assert rows[-1]["fields"]["status"] == statuses.get(scenario, "succeeded")
+        assert not pending
         for scenario in scenarios:
             verify_scenario(pathlib.Path(str(path) + "." + scenario + ".epub"), scenario, members)
 

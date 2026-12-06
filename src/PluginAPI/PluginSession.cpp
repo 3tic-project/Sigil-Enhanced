@@ -641,9 +641,25 @@ PluginSession::PluginSession(const Plugin &plugin,
 PluginSession::~PluginSession()
 {
     ReleaseWriter();
+    m_StoppingProcess = true;
     if (m_Process->state() != QProcess::NotRunning) {
         m_Process->kill();
         m_Process->waitForFinished(1000);
+    }
+    if (m_RunLog) {
+        CaptureProcessOutput();
+        QString status = m_LogOutcome;
+        if (status.isEmpty()) {
+            if (m_UnexpectedCrash) status = QStringLiteral("crashed");
+            else if (m_ObservedExit && m_ExitCode != 0) status = QStringLiteral("failed");
+            else if (m_Status == QLatin1String("success")) status = QStringLiteral("succeeded");
+            else if (m_Status == QLatin1String("failed")) status = QStringLiteral("failed");
+            else if (m_Status == QLatin1String("cancelled")) status = QStringLiteral("cancelled");
+            else status = QStringLiteral("interrupted");
+        }
+        QJsonObject fields{{QStringLiteral("host_status"), m_Status}};
+        if (m_ObservedExit) fields.insert(QStringLiteral("exit_code"), m_ExitCode);
+        m_RunLog->finish(status, fields, m_FinishMessage);
     }
     CleanServer();
 }
@@ -684,18 +700,33 @@ QString PluginSession::PendingInputEpubPath() const
         ? m_InputEpubFile->fileName() : QString();
 }
 
-bool PluginSession::Start(QString *error)
+bool PluginSession::Start(QString *error, PluginLogging::Origin origin,
+                          const QString &source_digest)
 {
+    const bool snippet = !m_SnippetPath.isEmpty();
+    const QString runtime = snippet ? QStringLiteral("snippet")
+        : m_Plugin.get_declared_runtime() == Plugin::LiveRuntime ? QStringLiteral("live-v2")
+                                                               : QStringLiteral("live-v2-compat");
+    QJsonObject details {
+        {QStringLiteral("plugin_session_id"), m_SessionId.toString(QUuid::WithoutBraces)},
+        {QStringLiteral("plugin_type"), m_Plugin.get_type()},
+        {QStringLiteral("lifetime"), m_Plugin.get_lifetime()}
+    };
+    if (!source_digest.isEmpty()) details.insert(QStringLiteral("source_digest"), source_digest);
+    m_RunLog = std::make_unique<PluginLogging::RunLog>(
+        PluginLogging::Store::application(Utility::DefinePrefsDir()), m_Plugin.get_name(),
+        m_Plugin.get_version(), runtime, origin, details);
+    const auto failStart = [this, error](const QString &message) {
+        m_RunLog->finish(QStringLiteral("failed"), {}, message);
+        if (error) *error = message;
+        return false;
+    };
     const QString interpreter = ResolveInterpreter();
     if (interpreter.isEmpty()) {
-        if (error) {
-            *error = tr("No Python 3 interpreter is configured.");
-        }
-        return false;
+        return failStart(tr("No Python 3 interpreter is configured."));
     }
 
     const QString launcher = PluginDB::launcherRoot() + QStringLiteral("/python/live_launcher.py");
-    const bool snippet = !m_SnippetPath.isEmpty();
     const QString plugin_dir = snippet
         ? QFileInfo(m_SnippetPath).absolutePath()
         : (m_Plugin.get_root_path().isEmpty()
@@ -703,12 +734,9 @@ bool PluginSession::Start(QString *error)
                : m_Plugin.get_root_path());
     const QString entry_path = snippet ? m_SnippetPath : (plugin_dir + QStringLiteral("/plugin.py"));
     if (!QFileInfo::exists(launcher) || !QFileInfo::exists(entry_path)) {
-        if (error) {
-            *error = snippet
-                ? tr("The live plugin launcher or snippet file does not exist.")
-                : tr("The live plugin launcher or plugin entry point does not exist.");
-        }
-        return false;
+        return failStart(snippet
+            ? tr("The live plugin launcher or snippet file does not exist.")
+            : tr("The live plugin launcher or plugin entry point does not exist."));
     }
 
 #ifdef Q_OS_WIN
@@ -728,11 +756,9 @@ bool PluginSession::Start(QString *error)
     m_Server = new QLocalServer(this);
     m_Server->setSocketOptions(QLocalServer::UserAccessOption);
     if (!m_Server->listen(m_ServerName)) {
-        if (error) {
-            *error = tr("Could not create the local plugin server: %1").arg(m_Server->errorString());
-        }
+        const QString message = tr("Could not create the local plugin server: %1").arg(m_Server->errorString());
         CleanServer();
-        return false;
+        return failStart(message);
     }
     connect(m_Server, &QLocalServer::newConnection, this, &PluginSession::AcceptConnection);
 
@@ -788,7 +814,9 @@ bool PluginSession::Start(QString *error)
             this, &PluginSession::CaptureProcessOutput);
     connect(m_Process, &QProcess::readyReadStandardError,
             this, &PluginSession::CaptureProcessOutput);
-    connect(m_Process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError) {
+    connect(m_Process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (m_StoppingProcess) return;
+        if (error == QProcess::Crashed) m_UnexpectedCrash = true;
         Finish(QStringLiteral("failed"), m_Process->errorString());
     });
     connect(m_Process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished),
@@ -801,7 +829,7 @@ bool PluginSession::Start(QString *error)
     m_Process->setProcessEnvironment(environment);
     m_Process->setProgram(interpreter);
     QStringList arguments {
-        launcher,
+        QStringLiteral("-u"), launcher,
         snippet ? QStringLiteral("--snippet") : QStringLiteral("--plugin"), entry_path,
         QStringLiteral("--plugin-name"), m_Plugin.get_name()
     };
@@ -817,6 +845,7 @@ bool PluginSession::Start(QString *error)
 
     QTimer::singleShot(10000, this, [this]() {
         if (!m_Authenticated && !m_Ending) {
+            m_LogOutcome = QStringLiteral("timed_out");
             Finish(QStringLiteral("failed"), tr("Plugin handshake timed out."));
             Cancel();
         }
@@ -857,15 +886,39 @@ int PluginSession::ExitCode() const { return m_ExitCode; }
 quint64 PluginSession::BookRevision() const { return m_BookRevision; }
 bool PluginSession::SnippetMutated() const { return m_SnippetMutated; }
 
+QString PluginSession::RunLogId() const
+{
+    return m_RunLog ? m_RunLog->id() : QString();
+}
+
+void PluginSession::CancelForTimeout()
+{
+    m_LogOutcome = QStringLiteral("timed_out");
+    Cancel();
+}
+
+void PluginSession::RecordInputLoad(bool proceed, bool loaded)
+{
+    if (!proceed) m_LogOutcome = QStringLiteral("cancelled");
+    else if (!loaded) m_LogOutcome = QStringLiteral("failed");
+    if (m_RunLog) {
+        m_RunLog->event(QStringLiteral("input_import"), {
+            {QStringLiteral("accepted"), proceed}, {QStringLiteral("loaded"), loaded}
+        });
+    }
+}
+
 void PluginSession::CaptureProcessOutput()
 {
     const QByteArray rawOut = m_Process->readAllStandardOutput();
     const QByteArray rawErr = m_Process->readAllStandardError();
     const bool snippet = !m_SnippetPath.isEmpty();
-    const QString out = rawOut.isEmpty() ? QString()
-        : snippet ? QString(m_StdoutDecoder(rawOut)) : QString::fromUtf8(rawOut);
-    const QString err = rawErr.isEmpty() ? QString()
-        : snippet ? QString(m_StderrDecoder(rawErr)) : QString::fromUtf8(rawErr);
+    if (m_RunLog) {
+        m_RunLog->capture(PluginLogging::Stream::Stdout, rawOut);
+        m_RunLog->capture(PluginLogging::Stream::Stderr, rawErr);
+    }
+    const QString out = rawOut.isEmpty() ? QString() : QString(m_StdoutDecoder(rawOut));
+    const QString err = rawErr.isEmpty() ? QString() : QString(m_StderrDecoder(rawErr));
     constexpr int kMaxCapturedSnippetUnits = 32768;
     if (!out.isEmpty()) {
         m_CapturedStdoutLength += out.size();
@@ -900,6 +953,10 @@ void PluginSession::ScheduleEnded()
 
 void PluginSession::Cancel()
 {
+    if (m_LogOutcome.isEmpty() && (!m_Ending || !m_SnippetPath.isEmpty())) {
+        m_LogOutcome = QStringLiteral("cancelled");
+    }
+    m_StoppingProcess = true;
     if (m_Ending) {
         if (!m_SnippetPath.isEmpty() && m_Process->state() != QProcess::NotRunning) {
             m_Status = QStringLiteral("cancelled");
@@ -974,6 +1031,10 @@ void PluginSession::ReadMessages()
 void PluginSession::ProcessFinished(int exit_code, QProcess::ExitStatus exit_status)
 {
     m_ExitCode = exit_code;
+    if (!m_StoppingProcess) {
+        m_ObservedExit = true;
+        m_UnexpectedCrash = exit_status == QProcess::CrashExit;
+    }
     CaptureProcessOutput();
     if (m_Ending) {
         if (!m_SnippetPath.isEmpty()) {
@@ -982,8 +1043,8 @@ void PluginSession::ProcessFinished(int exit_code, QProcess::ExitStatus exit_sta
                 m_Status = QStringLiteral("failed");
                 m_FinishMessage = tr("Plugin process exited with code %1.").arg(exit_code);
             }
-            ScheduleEnded();
         }
+        ScheduleEnded();
         return;
     }
     if (exit_status == QProcess::CrashExit || exit_code != 0) {
@@ -1018,6 +1079,7 @@ void PluginSession::Dispatch(const QJsonObject &request)
             return;
         }
         m_Authenticated = true;
+        if (m_RunLog) m_RunLog->event(QStringLiteral("handshake_completed"));
         m_Token.clear();
         m_Server->close();
         SettingsStore settings;
@@ -4253,9 +4315,21 @@ void PluginSession::Finish(const QString &status, const QString &message)
         m_Console->SetFinished();
     }
     CleanServer();
-    if (m_SnippetPath.isEmpty() || m_Process->state() == QProcess::NotRunning) {
-        CaptureProcessOutput();
+    CaptureProcessOutput();
+    if (m_Process->state() == QProcess::NotRunning) {
         ScheduleEnded();
+    } else if (m_SnippetPath.isEmpty()) {
+        // session.finish can arrive just before the launcher flushes its final
+        // output and exits. Let the process close before publishing the log.
+        QTimer::singleShot(1000, this, [this]() {
+            if (m_Process->state() != QProcess::NotRunning) {
+                m_StoppingProcess = true;
+                if (m_LogOutcome.isEmpty() && m_Status == QLatin1String("success")) {
+                    m_LogOutcome = QStringLiteral("timed_out");
+                }
+                m_Process->kill();
+            }
+        });
     }
 }
 

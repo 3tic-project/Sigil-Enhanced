@@ -1470,6 +1470,15 @@ add_dependencies(chinese_conversion_markup_test sigil_opencc_data)
 add_test(NAME chinese_conversion_markup COMMAND chinese_conversion_markup_test)
 set_tests_properties(chinese_conversion_markup PROPERTIES TIMEOUT 60)
 
+add_executable(plugin_run_log_test
+    plugin_run_log_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/PluginLogging/PluginRunLog.cpp
+)
+target_include_directories(plugin_run_log_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(plugin_run_log_test PRIVATE Qt6::Core Threads::Threads)
+target_compile_features(plugin_run_log_test PRIVATE cxx_std_17)
+add_test(NAME plugin_run_log COMMAND plugin_run_log_test)
+
 add_executable(plugin_protocol_test
     plugin_protocol_test.cpp
     ${CMAKE_SOURCE_DIR}/src/PluginAPI/PluginProtocol.cpp

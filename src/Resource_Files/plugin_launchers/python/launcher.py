@@ -97,6 +97,7 @@ class SavedStream:
         self.encoding = stream.encoding
         self.ps = ps
         self.stype = stype
+        self.forward_stderr = os.environ.get('SIGIL_LOG_LEGACY_STDERR') == '1'
         if self.encoding is None:
             self.encoding = 'utf-8'
     def write(self, data):
@@ -111,6 +112,9 @@ class SavedStream:
             self.stream.buffer.write(data)
         else:
             self.ps.stderrtext.append(data)
+            if self.forward_stderr:
+                self.stream.buffer.write(data)
+                self.stream.flush()
     def __getattr__(self, attr):
         if attr == 'mode':
             return 'wb'

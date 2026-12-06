@@ -82,6 +82,8 @@ class RegexWorkbenchDialog;
 class SearchEditor;
 class ClipEditor;
 class ClipsWindow;
+namespace PluginLogging { enum class Origin; }
+
 namespace SigilAgent {
 class AgentDock;
 class AgentController;
@@ -1266,6 +1268,7 @@ private:
     bool RunEpubStructureNormalization();
     void ClearTransientSource();
     bool ExecutePluginByName(const QString &plugin_name, bool wait_for_completion,
+                             PluginLogging::Origin origin,
                              QString *plugin_type = nullptr,
                              int *validation_error_count = nullptr,
                              QString *error = nullptr);

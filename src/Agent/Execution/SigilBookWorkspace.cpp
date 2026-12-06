@@ -1617,6 +1617,7 @@ BookOpResult SigilBookWorkspace::runLivePython(const QString &script, int timeou
             qMax(0, output_budget - stdout_preview.size()));
         const QJsonObject details {
             { QStringLiteral("status"), outcome.status },
+            { QStringLiteral("plugin_run_id"), outcome.runId },
             { QStringLiteral("message"), outcome.message.left(1024) },
             { QStringLiteral("exit_code"), outcome.exitCode },
             { QStringLiteral("exit_status"), outcome.exitCode },

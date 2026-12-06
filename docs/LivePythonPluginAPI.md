@@ -8,6 +8,9 @@ here are not available yet.
 For a method-by-method Chinese reference and installable examples, see
 `LivePythonPluginAPIReference.md` and `../examples/live_plugins/`.
 
+For run history across Live, Legacy and Native Agent snippets, see
+[Plugin Logs](#plugin-logs).
+
 ## Status and compatibility
 
 Sigil currently contains two independent plugin execution paths:
@@ -510,24 +513,70 @@ process, and network APIs. Install only trusted plugins. The API does not expose
 the expanded Book root, but arbitrary Python may still access files allowed by
 the operating system.
 
-One write transaction is allowed globally across live sessions. Each session
+One write transaction is allowed at a time per book window. Each session
 is limited to 512 requests/second, 8 binary read snapshots totaling 1 GiB, 2 binary write
 uploads, 1 input upload, 16 materialized files totaling 512 MiB, 256 MiB per
 chunked transaction binary, and a bounded 1000-block console.
+
+## Plugin Logs
+
+Open **Plugins → Plugin Logs** during or after a run. Filter the history by
+plugin name, runtime, launch source, status, or run ID. Select a run to see the
+latest events, including separately labeled stdout and stderr. The selected
+run’s JSONL path is shown below the event view. Native Agent snippet tool
+results include a `plugin_run_id` you can paste into the filter.
+
+Sigil stores JSONL records in `plugin-logs/` under its preferences directory
+(`SIGIL_PREFS_DIR` when set). Run records contain a unique ID, timestamps,
+elapsed time, stream and host outcome. Live records also include the session ID
+and handshake event. Snippet records include a SHA-256 source digest. The two
+output streams are ordered by when the host observes them. Legacy stdout also
+carries the launcher’s result XML. Stderr can contain routine progress
+messages. Check the host outcome for the run result.
+
+The history view shows the most recent 128 KiB of the selected JSONL file.
+The writer accepts up to 1 MiB or 4,096 output events per run and records
+omissions at completion, including output discarded when the write queue fills.
+If an application exits before writing a terminal event, its run appears as
+`interrupted` after restart. Old records from closed application instances
+are cleaned up when a new log writer starts, after 30 days. Logs retain text
+printed by plugins, which can include EPUB content or sensitive values.
+
+### Plugin engineering audit
+
+The v0.2 PRD pins `71e3f601aa01be9d87ba03643e2bdabe0a0be5db`.
+The first implementation uses that commit and starts with shared run
+history from milestone M1. The local source audit found these integration
+points and gaps.
+
+| Area | Finding and implementation consequence |
+| --- | --- |
+| Agent interaction | `MainWindow::UpdateAgentEditorContext` and `UpdateAgentSelectedFilesContext` supply passive editor and Book Browser context to the Dock. `AgentRunner` currently executes a whole model tool-call batch synchronously. Active requests need a resumable batch cursor with the original call ID, book session and revisions. |
+| Launch and completion | `ExecutePluginByName` handles menu, quick launch and Automate. Legacy `PluginRunner` interprets launcher XML and imports results after process exit. Live `PluginSession` handles `session.finish` and process exit, and its manager handles input-book replacement. Both protocols contribute host-side outcomes to run history. |
+| Concurrency | The Live manager and writer lock belong to each MainWindow. Snippets use the Live launcher. Their synchronous caller already waits using a Qt event loop. Shared log persistence uses a separate writer and a per-process ownership lock. |
+| Deployment | `PluginDB::add_plugin` unpacks directly into the installed plugin directory before loading the manifest. Engineering updates will need staged installation, digest checks and a recovery journal. |
+| Integration host | The repository has a macOS Ninja Debug harness that relinks a temporary executable using the real application objects, Python launcher and isolated preferences. It can validate plugin and fixture behavior in the same host used by Sigil. Windows and Linux need separate runtime verification. |
+
+This phase implements the local run history and the snippet-to-log reference.
+Active Agent sampling and continuation, Agent log query tools, RPC and
+transaction tracing, the project workspace and fixture coordinator, packaging,
+and deployment and rollback are subsequent phases.
 
 ## Verification
 
 The CTest suite covers archive/input validation, frame limits,
 metadata/runtime selection, OpenRPC/dispatcher parity, the SDK, examples,
 bilingual documentation coverage, real launcher/transport handshakes, UTF-16
-patches, transactions, rollback, and the global writer lease. The macOS Debug
-suite also includes a real MainWindow/launcher/SDK integration target that
-injects failures after package, multi-text, structure, binary, archive,
-relocation/reference, and resource-deletion mutations and verifies compensation
-plus writer reacquisition. Process-kill recovery, active-editor UI restoration,
-and the Windows/Linux matrix remain manual acceptance items; see
-`LivePythonPluginSecurityAudit.md`.
-Run it with:
+patches, transactions, rollback, and the writer lease. The plugin log unit test
+covers independent streams, multibyte decoding, truncation, interrupted runs
+and retention. The macOS Debug integration tests launch Legacy and Live Python
+processes against fixture books, check persisted run outcomes, and verify the
+Plugin Logs menu and run ID filter. They also cover process-kill recovery,
+compensation after failed mutations, and writer reacquisition. Active-editor
+UI restoration and the Windows/Linux runtime matrix require separate
+acceptance. [Live Python plugin audit](LivePythonPluginSecurityAudit.md)
+
+Run the suite with these commands.
 
 ```sh
 cmake -S . -B cmake-build-debug -DBUILD_TESTING=ON

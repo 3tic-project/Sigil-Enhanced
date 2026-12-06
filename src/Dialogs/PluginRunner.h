@@ -30,6 +30,7 @@
 #include <QHash>
 // #include <QDebug>
 
+#include "PluginLogging/PluginRunLog.h"
 #include "Misc/TempFolder.h"
 #include "Misc/ValidationResult.h"
 #include "ResourceObjects/CSSResource.h"
@@ -74,6 +75,8 @@ public:
 
     static QStringList SupportedEngines();
 
+    void setLogOrigin(PluginLogging::Origin origin) { m_logOrigin = origin; }
+
     QString getPluginType() { return m_pluginType; }
     QString getResult() { return m_result; }
     int getValidationErrorCount() { return m_validationResults.count(); }
@@ -106,6 +109,10 @@ private:
     void connectSignalsToSlots();
 
     QProcess m_process;
+    std::unique_ptr<PluginLogging::RunLog> m_runLog;
+    PluginLogging::Origin m_logOrigin = PluginLogging::Origin::Host;
+    QString m_pluginVersion;
+    QString m_importStatus;
 
     MainWindow *m_mainWindow;
     TabManager *m_tabManager;

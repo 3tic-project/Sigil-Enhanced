@@ -1,20 +1,26 @@
 #include "EmbedPython/EmbeddedPython.h" // Python must precede Qt's slots macro.
 
+#include <QAction>
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLineEdit>
+#include <QPlainTextEdit>
+#include <QResource>
 #include <QTimer>
 #include <QWebEngineUrlScheme>
 #include <QWebEngineSettings>
 #include <iostream>
 #include <stdexcept>
 
+#include "Dialogs/PluginLogsDialog.h"
 #include "MainUI/MainWindow.h"
 #include "Agent/Execution/SigilBookWorkspace.h"
 #include "MainUI/MainApplication.h"
+#include "Misc/Plugin.h"
 #include "Misc/PluginDB.h"
 #include "Misc/SettingsStore.h"
 #include "Misc/WebProfileMgr.h"
@@ -38,6 +44,7 @@ int main(int argc, char **argv)
                     | QWebEngineUrlScheme::FetchApiAllowed);
     QWebEngineUrlScheme::registerScheme(scheme);
     MainApplication app(argc, argv);
+    QResource::registerResource(QCoreApplication::applicationDirPath() + "/../Resources/main.rcc");
     try {
         Require(argc == 3, "Expected source root and EPUB fixture");
         const QString root = QString::fromLocal8Bit(argv[1]);
@@ -59,12 +66,25 @@ int main(int argc, char **argv)
         const QByteArray beforeBytes = opf->GetSourceBytes();
         Require(!window.GetCurrentBook()->IsModified(), "Fixture unexpectedly opened modified");
 
+        Plugin livePlugin;
+        livePlugin.set_name(QStringLiteral("PluginLogFixture"));
+        livePlugin.set_version(QStringLiteral("1.0"));
+        livePlugin.set_type(QStringLiteral("edit"));
+        livePlugin.set_api(2, QStringLiteral("live"));
+        livePlugin.set_root_path(QDir(qEnvironmentVariable("SIGIL_PREFS_DIR"))
+                                     .filePath(QStringLiteral("live-log-fixture")));
+        QString liveError;
+        Require(sessions.RunPluginAndWait(livePlugin, nullptr, nullptr, nullptr, &liveError,
+                                          5000, nullptr, true),
+                ("Live plugin failed: " + liveError).toUtf8().constData());
+
         SnippetRunOutcome read_only;
         QString read_error;
         Require(sessions.RunSnippetDetailed(QStringLiteral(
                     "print('READ_REPORT_READY')\nplugin.book.get_revision()\n"),
                     &read_only, &read_error, 30000, true),
                 ("Read-only snippet failed: " + read_error).toUtf8().constData());
+        Require(!read_only.runId.isEmpty(), "Snippet must return its persisted run ID");
         if (!read_only.stdoutText.contains(QStringLiteral("READ_REPORT_READY"))
             || read_only.exitCode != 0 || read_only.bookChanged
             || window.GetCurrentBook()->IsModified()) {
@@ -87,6 +107,28 @@ int main(int argc, char **argv)
                     && split_utf8.stdoutText == QStringLiteral("汉")
                     && split_utf8.stdoutLength == 1,
                 "Live stdout must decode UTF-8 characters split across process reads");
+        auto *openLogs = window.findChild<QAction *>(QStringLiteral("actionPluginLogs"));
+        Require(openLogs, "Plugin Logs menu action is missing");
+        openLogs->trigger();
+        auto *history = window.findChild<PluginLogsDialog *>();
+        Require(history && history->isVisible(), "Plugin Logs menu action did not open the dialog");
+        auto *filter = history->findChild<QLineEdit *>();
+        auto *events = history->findChild<QPlainTextEdit *>();
+        Require(filter && events, "Plugin Logs dialog is missing its filter or event view");
+        filter->setText(read_only.runId);
+        QEventLoop historyLoop;
+        QTimer historyTimeout;
+        historyTimeout.setSingleShot(true);
+        QObject::connect(&historyTimeout, &QTimer::timeout, &historyLoop, &QEventLoop::quit);
+        QObject::connect(events, &QPlainTextEdit::textChanged, &historyLoop, [&]() {
+            if (events->toPlainText().contains(QStringLiteral("READ_REPORT_READY"))) historyLoop.quit();
+        });
+        historyTimeout.start(5000);
+        historyLoop.exec();
+        Require(events->toPlainText().contains(QStringLiteral("READ_REPORT_READY")),
+                "Filtering the Plugin Logs dialog by run ID did not show the matching output");
+        history->close();
+
         SnippetRunOutcome denied_write;
         read_error.clear();
         Require(!sessions.RunSnippetDetailed(
@@ -113,6 +155,7 @@ int main(int argc, char **argv)
             QStringLiteral("print('ZERO_RESULT_OK')\nresult = 0\n"), 30000,
             QStringLiteral("read"));
         Require(zero_result.ok && !zero_result.applied
+                    && !zero_result.data.value(QStringLiteral("plugin_run_id")).toString().isEmpty()
                     && zero_result.data.value(QStringLiteral("stdout")).toString()
                         .contains(QStringLiteral("ZERO_RESULT_OK"))
                     && zero_result.data.value(QStringLiteral("exit_status")).toInt() == 0

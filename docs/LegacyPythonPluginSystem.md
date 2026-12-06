@@ -53,6 +53,9 @@ from `plugin.svg` or `plugin.png`, preferring the plugin preference directory
 and SVG. The manager stores the Python interpreter path, bundled-interpreter
 choice, and ten quick-launch assignments in `SettingsStore`.
 
+Legacy runs are included in **Plugins → Plugin Logs**. For the history view,
+stream handling and retention, see [Plugin Logs](LivePythonPluginAPI.md#plugin-logs).
+
 ## Host lifecycle
 
 `MainWindow::runPlugin()` constructs a stack-scoped `PluginRunner` and calls its

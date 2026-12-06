@@ -361,6 +361,10 @@ set( DIALOG_FILES
     Dialogs/MetaEditorItemDelegate.h
     Dialogs/HeadingSelector.cpp
     Dialogs/HeadingSelector.h
+    Dialogs/PluginLogsDialog.cpp
+    Dialogs/PluginLogsDialog.h
+    PluginLogging/PluginRunLog.cpp
+    PluginLogging/PluginRunLog.h
     Dialogs/PluginRunner.cpp
     Dialogs/PluginRunner.h
     PluginAPI/PluginProtocol.cpp

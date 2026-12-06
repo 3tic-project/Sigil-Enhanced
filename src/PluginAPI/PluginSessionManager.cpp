@@ -10,6 +10,7 @@
 #include "Misc/Plugin.h"
 #include "PluginAPI/PluginSession.h"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QEventLoop>
 #include <QMessageBox>
@@ -30,14 +31,16 @@ PluginSessionManager::~PluginSessionManager()
     StopAll();
 }
 
-bool PluginSessionManager::StartPlugin(const Plugin &plugin, QString *error)
+bool PluginSessionManager::StartPlugin(const Plugin &plugin, QString *error, PluginLogging::Origin origin)
 {
-    return StartSession(plugin, error) != nullptr;
+    return StartSession(plugin, error, false, {}, false, origin) != nullptr;
 }
 
 PluginSession *PluginSessionManager::StartSession(const Plugin &plugin, QString *error, bool quiet,
                                                   const QString &snippet_path,
-                                                  bool snippet_read_only)
+                                                  bool snippet_read_only,
+                                                  PluginLogging::Origin origin,
+                                                  const QString &source_digest, QString *run_id)
 {
     if (plugin.get_lifetime() == QStringLiteral("book-session")) {
         for (PluginSession *running : std::as_const(m_Sessions)) {
@@ -69,14 +72,15 @@ PluginSession *PluginSessionManager::StartSession(const Plugin &plugin, QString 
                         QMessageBox::Yes | QMessageBox::No,
                         QMessageBox::No) == QMessageBox::Yes;
                 }
-                if (proceed) {
-                    m_MainWindow->LoadFile(input_path, true, true);
-                }
+                const bool loaded = proceed && m_MainWindow->LoadFile(input_path, true, true);
+                finished->RecordInputLoad(proceed, loaded);
             }
             finished->deleteLater();
         }
     });
-    if (!session->Start(error)) {
+    const bool started = session->Start(error, origin, source_digest);
+    if (run_id) *run_id = session->RunLogId();
+    if (!started) {
         delete session;
         return nullptr;
     }
@@ -94,7 +98,8 @@ bool PluginSessionManager::RunPluginAndWait(const Plugin &plugin, QString *statu
         if (error) *error = tr("Book-session plugins cannot run as an Automate step.");
         return false;
     }
-    PluginSession *session = StartSession(plugin, error, quiet);
+    PluginSession *session = StartSession(plugin, error, quiet, {}, false,
+                                          PluginLogging::Origin::Automation);
     if (!session) return false;
     return WaitForSession(session, status, plugin_type, validation_error_count,
                           error, timeout_ms, output);
@@ -113,6 +118,7 @@ bool PluginSessionManager::RunSnippetAndWait(const QString &script, QString *sta
 bool PluginSessionManager::RunSnippetDetailed(const QString &script, SnippetRunOutcome *outcome,
                                               QString *error, int timeout_ms, bool read_only)
 {
+    if (outcome) *outcome = {};
     QTemporaryFile file(QDir::temp().filePath(QStringLiteral("sigil-agent-XXXXXX.py")));
     file.setAutoRemove(true);
     const QByteArray bytes = script.toUtf8();
@@ -127,7 +133,12 @@ bool PluginSessionManager::RunSnippetDetailed(const QString &script, SnippetRunO
     host.set_engine(QStringLiteral("python3"));
     host.set_api(2, QStringLiteral("live"));
     host.set_lifetime(QStringLiteral("command"));
-    PluginSession *session = StartSession(host, error, true, file.fileName(), read_only);
+    const QString digest = QString::fromLatin1(
+        QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+    PluginSession *session = StartSession(host, error, true, file.fileName(), read_only,
+                                          PluginLogging::Origin::Agent,
+                                          QStringLiteral("sha256:") + digest,
+                                          outcome ? &outcome->runId : nullptr);
     if (!session) return false;
     return WaitForSession(session, nullptr, nullptr, nullptr, error, timeout_ms,
                           nullptr, outcome);
@@ -167,7 +178,7 @@ bool PluginSessionManager::WaitForSession(PluginSession *session, QString *statu
     timeout.setSingleShot(true);
     connect(&timeout, &QTimer::timeout, &loop, [&]() {
         timed_out = true;
-        session->Cancel();
+        session->CancelForTimeout();
     });
     timeout.start(qMax(1, timeout_ms));
     loop.exec();
