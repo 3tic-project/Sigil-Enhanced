@@ -2767,6 +2767,8 @@ void MainWindow::Exit()
 void MainWindow::Find()
 {
     SaveTabData();
+    const bool was_maximized = isMaximized();
+    const bool was_fullscreen = isFullScreen();
     //--------- modified: FindReplacePlus ---------
     //m_FindReplace->SetUpFindText();
     //m_FindReplace->show();
@@ -2778,6 +2780,10 @@ void MainWindow::Find()
         m_FindReplace->SetUpFindText();
         m_FindReplace->show();
     }
+    // Showing the panel can drop a maximized or full-screen window back to a
+    // normal frame when its minimum size no longer fits. Put that state back.
+    if (was_fullscreen && !isFullScreen()) showFullScreen();
+    else if (was_maximized && !isMaximized()) showMaximized();
 
     //---------------------------------------------
 }
@@ -7616,6 +7622,9 @@ void MainWindow::ExtendUI()
     layout->addWidget(m_FindReplacePlus);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(1);
+    // Search's button row is wider than a narrow editor column. Do not let that
+    // minimum push the window out of maximized mode or couple the side docks.
+    layout->setSizeConstraint(QLayout::SetNoConstraint);
     frame->setObjectName(FRAME_NAME);
     setCentralWidget(frame);
     m_BookBrowser = new BookBrowser(this);

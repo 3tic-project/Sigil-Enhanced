@@ -399,7 +399,9 @@ bool MainWindow::ExportCurrentBookText(const QString& fullfilepath, QString* err
         QReadLocker locker(&resource->GetLock());
         documents.append({resource->GetRelativePath(), text->GetText()});
     }
-    return BuiltinPlugins::PlainTextExporter::exportToFile(documents, fullfilepath, error);
+    SettingsStoreExtend extended;
+    return BuiltinPlugins::PlainTextExporter::exportToFile(
+        documents, fullfilepath, error, extended.exportPlainTextImageAlt());
 }
 
 bool MainWindow::ExportPlainText()

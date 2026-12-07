@@ -20686,6 +20686,18 @@ EPUB %2 / 语言 [%3] / 翻页方向 %4
         <translation>将 TXT 导入为 XHTML 时忽略空行</translation>
     </message>
     <message>
+        <source>TXT export:</source>
+        <translation>TXT 导出：</translation>
+    </message>
+    <message>
+        <source>Export image alt text as [图片：alt]</source>
+        <translation>导出图片替代文本，格式为 [图片：alt名]</translation>
+    </message>
+    <message>
+        <source>Off by default. When enabled, each non-empty image alt is written as [图片：alt].</source>
+        <translation>默认关闭。勾选后，每张图片的非空 alt 会写成 [图片：alt名]。</translation>
+    </message>
+    <message>
         <location filename="../../Form_Files/PModifiedVerPrefs.ui" line="82"/>
         <source>Find and Replace Mode:</source>
         <translation>查找和替换模式：</translation>

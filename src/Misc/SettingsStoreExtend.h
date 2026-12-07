@@ -27,6 +27,8 @@ public:
     bool getEmmetEnabled();
     void setIgnoreBlankLine(bool ignore);
     bool getIgnoreBlankLine();
+    void setExportPlainTextImageAlt(bool enabled);
+    bool exportPlainTextImageAlt() const;
     void setFindReplaceEnhancedMode(bool isEnhancedMode);
     bool getFindReplaceEnhancedMode();
     void setReplaceAllCheckpoint(bool enabled);

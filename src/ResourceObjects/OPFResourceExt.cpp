@@ -57,7 +57,7 @@ void OPFResource::BulkResourceRenamed(const QList<Resource*>resources, const QLi
                     }
                 }
                 if (resource->Type() == Resource::ImageResourceType) {
-                    if (IsCoverImageCheck(old_id, p)) {
+                    if (IsCoverImageCheck(new_id, p)) {
                         AddCoverMetaForImage(resource, p);
                     }
                 }

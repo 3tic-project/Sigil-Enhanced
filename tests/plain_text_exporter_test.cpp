@@ -21,9 +21,9 @@ static QString xhtml(const QString& body)
         "<style/><title>Metadata title</title></head><body>") + body + QStringLiteral("</body></html>");
 }
 
-static void expect(const QString& body, const QString& expected)
+static void expect(const QString& body, const QString& expected, bool includeImageAlt = false)
 {
-    const auto result = Exporter::render({{QStringLiteral("chapter.xhtml"), xhtml(body)}});
+    const auto result = Exporter::render({{QStringLiteral("chapter.xhtml"), xhtml(body)}}, includeImageAlt);
     if (!result.ok() || result.text != expected) {
         std::cerr << "Expected: " << expected.toStdString() << "\nActual: "
                   << result.text.toStdString() << "\nError: " << result.error.toStdString() << '\n';
@@ -60,8 +60,14 @@ int main(int argc, char** argv)
         expect(QStringLiteral("<p>Visible<script>bad()</script><style>.bad{}</style>"
                               "<span hidden='hidden'>hidden</span><span style='DISPLAY : none !important'>hidden2</span>"
                               "<span style='color:red; visibility: hidden;'>hidden3</span>"
-                              "<template><p>template</p></template> text</p><p><img alt='插图说明'/></p>"),
-               QStringLiteral("Visible text\n插图说明\n"));
+                              "<template><p>template</p></template> text</p>"
+                              "<p>见图<img alt='插图说明'/>后</p>"
+                              "<div class='logo'><img alt='logo' class='logo' src='../Images/mid023.webp'/></div>"
+                              "<p><img alt='  '/></p>"),
+               QStringLiteral("Visible text\n见图后\n"));
+        expect(QStringLiteral("<p>见图<img alt='插图说明'/>后</p>"
+                              "<div class='logo'><img alt='logo' class='logo' src='../Images/mid023.webp'/></div>"),
+               QStringLiteral("见图[图片：插图说明]后\n[图片：logo]\n"), true);
         expect(QStringLiteral("<nav><h2>目录</h2><ol><li>Chapter</li></ol></nav>"
                               "<svg xmlns='http://www.w3.org/2000/svg'><title>Tooltip</title>"
                               "<text>SVG <tspan>文字</tspan></text><text>第二行</text></svg>"),

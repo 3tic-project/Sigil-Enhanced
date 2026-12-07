@@ -221,8 +221,8 @@ void BaseParser::parse_next(MarkupInfo& mi)
 {
     mi.pos = -1;
     QStringView markup = parseML();
-    if (!markup.isNull()) {
-        if ((markup.at(0) == '<') && (markup.at(markup.size() - 1) == '>')) {
+    if (!markup.isNull() && markup.size() > 0) {
+        if (markup.size() >= 2 && markup.at(0) == '<' && markup.at(markup.size() - 1) == '>') {
             parseTag(markup, mi);
             if (mi.tname.endsWith(":package") && (mi.ttype == "begin")) {
                 m_ns_remap = true;
@@ -233,7 +233,8 @@ void BaseParser::parse_next(MarkupInfo& mi)
             }
             if (mi.ttype == "begin") {
                 m_TagPath << mi.tname;
-            } else if (mi.ttype == "end") {
+            } else if (mi.ttype == "end" && m_TagPath.size() > 1) {
+                // An extra or unclosed end tag must not pop the root sentinel.
                 m_TagPath.removeLast();
             }
         } else {
@@ -322,30 +323,34 @@ void BaseParser::parseTag(const QStringView tagstring, MarkupInfo& mi)
 
     // handle the possibility of attributes (so begin or single tag type, not end)
     if (mi.ttype.isEmpty()) {
-        while (tagstring.indexOf(QChar('='), p) != -1) {
+        while (p < taglen && tagstring.indexOf(QChar('='), p) != -1) {
             p = skipAnyBlanks(tagstring, p);
+            if (p >= taglen) break;
             b = p;
             p = stopWhenContains(tagstring, "=", p);
             QString aname = Utility::Substring(b, p, tagstring).trimmed();
             QString avalue;
+            if (p >= taglen || tagstring.at(p) != QChar('=')) break;
             p++;
             p = skipAnyBlanks(tagstring, p);
+            if (p >= taglen) break;
             if ((tagstring.at(p) == '\'') || (tagstring.at(p) == '"')) {
                 QString qc = tagstring.at(p);
                 p++;
                 b = p;
                 p = stopWhenContains(tagstring, qc, p);
                 avalue = Utility::Substring(b, p, tagstring);
-                p++;
+                // An unclosed quote runs to the end of this fragment. Do not read past it.
+                if (p < taglen) p++;
             } else {
                 b = p;
                 p = stopWhenContains(tagstring, ">/ ", p);
                 avalue = Utility::Substring(b, p, tagstring);
             }
-            mi.tattr[aname] = avalue;
+            if (!aname.isEmpty()) mi.tattr[aname] = avalue;
         }
         mi.ttype = "begin";
-        if (tagstring.indexOf(QChar('/'), p) >= 0) mi.ttype = "single";
+        if (p < taglen && tagstring.indexOf(QChar('/'), p) >= 0) mi.ttype = "single";
     }
     return;
 }

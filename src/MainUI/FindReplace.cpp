@@ -26,6 +26,7 @@
 #include <pcre2.h>
 
 #include <QString>
+#include <QSizePolicy>
 #include <QAction>
 #include <QMenu>
 #include <QToolButton>
@@ -107,6 +108,12 @@ FindReplace::FindReplace(MainWindow *main_window)
       m_menu(nullptr)
 {
     ui.setupUi(this);
+    // The button row's minimum width must not force the main window out of
+    // maximized/fullscreen or make the side docks trade width with each other.
+    setMinimumWidth(0);
+    QSizePolicy find_policy = sizePolicy();
+    find_policy.setHorizontalPolicy(QSizePolicy::Ignored);
+    setSizePolicy(find_policy);
     FindReplaceQLineEdit *find_ledit = new FindReplaceQLineEdit(this);
     ui.cbFind->setLineEdit(find_ledit);
     FindReplaceQLineEdit *replace_ledit = new FindReplaceQLineEdit(this);
@@ -363,21 +370,8 @@ void FindReplace::RestartClicked()
     m_InRemainder = false;
     SetCodeViewIfNeeded();
     const auto direction = GetSearchableDirection();
-    if (!isWhereCF() && !m_LookWhereCurrentFile && !IsMarkedText()) {
-        const auto resources = GetFilesToSearch(true);
-        if (!resources.isEmpty()) {
-            Resource* first = direction == Searchable::Direction_Up ? resources.last() : resources.first();
-            if (first != GetCurrentResource()) {
-                const auto selected = m_MainWindow->GetBookBrowserSelectedResources();
-                const bool focus_find = HasFocusFind();
-                const bool focus_replace = HasFocusReplace();
-                m_MainWindow->OpenResourceAndWaitUntilLoaded(first);
-                if (isWhereSelected()) m_MainWindow->SelectResources(selected);
-                if (focus_find) SetFocusFind();
-                if (focus_replace) SetFocusReplace();
-            }
-        }
-    }
+    // Stay on the file the user is editing. Opening the first HTML in the
+    // book here made Restart jump away from the current chapter.
     if (auto* editor = dynamic_cast<CodeViewEditor*>(GetAvailableSearchable())) {
         editor->RestartSearch(direction, IsMarkedText());
     }
@@ -1895,7 +1889,7 @@ void FindReplace::SetStartingResource(bool update_position)
 
     // All new searches running from the Saved Search Dialog should start
     // new searches at the top (or bottom) of the current file if it is in the set.
-    // Explicit restarts already moved to the scope boundary in RestartClicked().
+    // Restart leaves the current file in place and only moves its cursor.
     if (m_IsSearchGroupRunning) {
         if ( m_StartingResource == current_resource ) {
             int pos = 0;

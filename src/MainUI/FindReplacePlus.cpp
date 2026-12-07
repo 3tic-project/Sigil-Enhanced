@@ -2,6 +2,7 @@
 #include <pcre2.h>
 
 #include <QString>
+#include <QSizePolicy>
 #include <QAction>
 #include <QMenu>
 #include <QToolButton>
@@ -64,6 +65,10 @@ FindReplacePlus::FindReplacePlus(MainWindow *main_window)
       m_StartingTextLen(-1)
 {
     ui.setupUi(this);
+    setMinimumWidth(0);
+    QSizePolicy find_policy = sizePolicy();
+    find_policy.setHorizontalPolicy(QSizePolicy::Ignored);
+    setSizePolicy(find_policy);
     FindReplaceQLineEdit* prefind_ledit = new FindReplaceQLineEdit(this, true);
     ui.cbPreFind->setLineEdit(prefind_ledit);
     FindReplaceQLineEdit *find_ledit = new FindReplaceQLineEdit(this,true);
@@ -282,13 +287,7 @@ void FindReplacePlus::RestartClicked()
     m_StartingPos = -1;
     m_InRemainder = false;
     SetCodeViewIfNeeded();
-    if (!isWhereCF() && !m_LookWhereCurrentFile && !IsMarkedText()) {
-        const auto resources = GetFilesToSearch(true);
-        if (!resources.isEmpty()) {
-            Resource* first = GetSearchDirection() == Direction_Up ? resources.last() : resources.first();
-            if (first != GetCurrentResource()) OpenResourceTabForSearch(first);
-        }
-    }
+    // Stay on the current file. Restart only moves the cursor to the scope edge.
     if (auto* editor = dynamic_cast<CodeViewEditor*>(GetAvailableSearchable())) {
         editor->RestartSearch(GetSearchDirection() == Direction_Up
             ? Searchable::Direction_Up : Searchable::Direction_Down, IsMarkedText());

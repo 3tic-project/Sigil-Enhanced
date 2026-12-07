@@ -153,19 +153,29 @@ void EpubVersionConv::convert_opf_to3() {
 	p.parse(m_Book->GetOPF()->GetText());
 	//-----------package---------------
 	QString bookid = p.m_package.m_uniqueid;
-	// clear m_atts
-	p.m_package.m_atts = TagAtts();
-	// fill the package node's attributes
+	// Keep xml:lang, dir, id and any existing prefix. Only fill what EPUB 3 requires.
 	p.m_package.m_version = "3.0";
 	p.m_package.m_uniqueid = bookid;
-	p.m_package.m_atts["xmlns"] = "http://www.idpf.org/2007/opf";
-	p.m_package.m_atts["prefix"] = "rendition: http://www.idpf.org/vocab/rendition/#";
+	if (!p.m_package.m_atts.contains("xmlns")) {
+		p.m_package.m_atts["xmlns"] = "http://www.idpf.org/2007/opf";
+	}
+	QString prefix = p.m_package.m_atts.value("prefix");
+	if (!prefix.contains("rendition:")) {
+		if (!prefix.isEmpty() && !prefix.endsWith(' ')) prefix += " ";
+		prefix += "rendition: http://www.idpf.org/vocab/rendition/#";
+		p.m_package.m_atts["prefix"] = prefix.trimmed();
+	}
 	//-----------metadata--------------
-	// meta node's namespace
-	p.m_metans.m_atts = TagAtts();
-	p.m_metans.m_atts["xmlns:dc"] = "http://purl.org/dc/elements/1.1/";
-	p.m_metans.m_atts["xmlns:opf"] = "http://www.idpf.org/2007/opf";
-	p.m_metans.m_atts["xmlns:dcterms"] = "http://purl.org/dc/terms/";
+	// Keep existing namespace declarations and ensure the ones EPUB 3 uses.
+	if (!p.m_metans.m_atts.contains("xmlns:dc")) {
+		p.m_metans.m_atts["xmlns:dc"] = "http://purl.org/dc/elements/1.1/";
+	}
+	if (!p.m_metans.m_atts.contains("xmlns:opf")) {
+		p.m_metans.m_atts["xmlns:opf"] = "http://www.idpf.org/2007/opf";
+	}
+	if (!p.m_metans.m_atts.contains("xmlns:dcterms")) {
+		p.m_metans.m_atts["xmlns:dcterms"] = "http://purl.org/dc/terms/";
+	}
 
 	// edit meta elements
 	int i = -1;
@@ -317,10 +327,10 @@ void EpubVersionConv::convert_opf_to3() {
 		p.m_manifest.replace(i, new_entry);
 	}
 
-	// handle spine
-	attr = TagAtts();
+	// handle spine. Keep id and any other attributes already on the element.
+	attr = p.m_spineattr.m_atts;
 	if (has_ncx != "") attr["toc"] = has_ncx;
-	if (ppd == "") ppd = p.m_spineattr.m_atts.value("page-progression-direction", "");
+	if (ppd == "") ppd = attr.value("page-progression-direction", "");
 	if (ppd != "") attr["page-progression-direction"] = ppd;
 	if (has_pmap != "") attr["page-map"] = has_pmap;
 	p.m_spineattr.m_atts = attr;
@@ -563,7 +573,11 @@ MetaEntry EpubVersionConv::epub3_map_dc(MetaEntry entry) {
 		title_count += 1;
 		QString id = valid_id("title" % QString::number(title_count));
 		all_ids.append(id);
+		new_entry.m_atts = entry.m_atts;
 		new_entry.m_atts["id"] = id;
+		foreach(QString key, entry.m_atts.keys()) {
+			if (key.startsWith("opf:")) new_entry.m_atts.remove(key);
+		}
 		new_entry.m_content = entry.m_content;
 		return new_entry;
 	}
@@ -633,9 +647,6 @@ MetaEntry EpubVersionConv::epub3_map_dc(MetaEntry entry) {
 	}
 
 	new_entry = entry;
-	if (entry.m_atts.contains("id")) {
-		new_entry.m_atts.remove("id");
-	}
 	foreach(QString key, entry.m_atts.keys()) {
 		if (key.startsWith("opf:")) {
 			new_entry.m_atts.remove(key);
@@ -690,18 +701,22 @@ void EpubVersionConv::convert_opf_to2() {
 	p.parse(m_Book->GetOPF()->GetText());
 	//-----------package---------------
 	QString bookid = p.m_package.m_uniqueid;
-	// clear m_atts
-	p.m_package.m_atts = TagAtts();
-	// fill the package node's attributes
+	// Keep xml:lang, dir and id. prefix is an EPUB 3 attribute.
 	p.m_package.m_version = "2.0";
 	p.m_package.m_uniqueid = bookid;
-	p.m_package.m_atts["xmlns"] = "http://www.idpf.org/2007/opf";
+	p.m_package.m_atts.remove("prefix");
+	if (!p.m_package.m_atts.contains("xmlns")) {
+		p.m_package.m_atts["xmlns"] = "http://www.idpf.org/2007/opf";
+	}
 
 	//-----------metadata--------------
-	// meta node's namespace
-	p.m_metans.m_atts = TagAtts();
-	p.m_metans.m_atts["xmlns:dc"] = "http://purl.org/dc/elements/1.1/";
-	p.m_metans.m_atts["xmlns:opf"] = "http://www.idpf.org/2007/opf";
+	// Keep extra namespace declarations such as calibre.
+	if (!p.m_metans.m_atts.contains("xmlns:dc")) {
+		p.m_metans.m_atts["xmlns:dc"] = "http://purl.org/dc/elements/1.1/";
+	}
+	if (!p.m_metans.m_atts.contains("xmlns:opf")) {
+		p.m_metans.m_atts["xmlns:opf"] = "http://www.idpf.org/2007/opf";
+	}
 
 	// edit meta elements
 	int i = -1;
@@ -812,12 +827,13 @@ void EpubVersionConv::convert_opf_to2() {
 		++i;
 		all_ids.append(entry.m_id);
 		if (entry.m_atts.contains("properties")) {
-			QString prop = entry.m_atts["properties"];
-			if (prop == "cover-image" && cover_meta.m_name.isEmpty()) {
+			const QStringList props = entry.m_atts["properties"].split(' ', Qt::SkipEmptyParts);
+			if (props.contains("cover-image") && cover_meta.m_name.isEmpty()) {
 				TagAtts attr;
 				attr["name"] = "cover";
 				attr["content"] = entry.m_id;
 				p.m_metadata.append(MetaEntry("meta", "", attr));
+				cover_meta = MetaEntry("meta", "", attr);
 			}
 			entry.m_atts.remove("properties");
 			p.m_manifest.replace(i, entry);

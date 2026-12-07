@@ -42,6 +42,7 @@ PreferencesWidget::ResultActions ModifiedVerPrefsWidget::saveSettings()
     bool ignore_blankline = ui.IgnoreBlankLine->isChecked();
     if (ignore_blankline != sse.getIgnoreBlankLine())
         sse.setIgnoreBlankLine(ignore_blankline);
+    sse.setExportPlainTextImageAlt(ui.ExportImageAlt->isChecked());
 
     // modified: FindReplacePlus
     bool isFindReplaceEnhancedMode = ui.rbEnhancedMode->isChecked();
@@ -92,6 +93,7 @@ void ModifiedVerPrefsWidget::readSettings()
     ui.EnableEmmet->setChecked(emmetEnabled);
     // modified: TxtImporting
     ui.IgnoreBlankLine->setChecked(sse.getIgnoreBlankLine());
+    ui.ExportImageAlt->setChecked(sse.exportPlainTextImageAlt());
     // modified: FindReplacePlus
     bool isFindReplaceEnhancedMode = sse.getFindReplaceEnhancedMode();
     if (isFindReplaceEnhancedMode) {

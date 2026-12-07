@@ -115,6 +115,25 @@
         </widget>
        </item>
        <item>
+        <widget class="QGroupBox" name="Group_txtexport">
+         <property name="title">
+          <string>TXT export:</string>
+         </property>
+         <layout class="QVBoxLayout" name="verticalLayout_txtexport">
+          <item>
+           <widget class="QCheckBox" name="ExportImageAlt">
+            <property name="text">
+             <string>Export image alt text as [图片：alt]</string>
+            </property>
+            <property name="toolTip">
+             <string>Off by default. When enabled, each non-empty image alt is written as [图片：alt].</string>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
         <widget class="QGroupBox" name="Group_findreplace">
          <property name="title">
           <string>Find and Replace Mode:</string>

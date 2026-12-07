@@ -24,9 +24,11 @@ public:
     };
 
     // Documents are immutable snapshots, already in publication reading order.
-    static Result render(const QList<Document>& documents);
+    // Image alt text is omitted unless includeImageAlt is set, in which case each
+    // non-empty alt is written as [图片：alt].
+    static Result render(const QList<Document>& documents, bool includeImageAlt = false);
     static bool exportToFile(const QList<Document>& documents, const QString& destination,
-                             QString* error = nullptr);
+                             QString* error = nullptr, bool includeImageAlt = false);
 };
 
 }

@@ -71,6 +71,7 @@ bool ignored(const GumboElement& element, GumboTag tag)
 class TextWriter
 {
 public:
+    explicit TextWriter(bool includeImageAlt) : includeImageAlt(includeImageAlt) {}
     void boundary()
     {
         pendingSpace = false;
@@ -115,8 +116,11 @@ public:
             return;
         }
         if (tag == GUMBO_TAG_IMG) {
-            if (const auto* alt = gumbo_get_attribute(&element.attributes, "alt")) {
-                append(QString::fromUtf8(alt->value), preformatted);
+            if (includeImageAlt) {
+                if (const auto* alt = gumbo_get_attribute(&element.attributes, "alt")) {
+                    const QString name = QString::fromUtf8(alt->value).trimmed();
+                    if (!name.isEmpty()) append(QStringLiteral("[图片：%1]").arg(name), false);
+                }
             }
             return;
         }
@@ -146,6 +150,7 @@ public:
 private:
     QString text;
     bool pendingSpace = false;
+    bool includeImageAlt = false;
 };
 
 const GumboNode* bodyNode(const GumboNode* root)
@@ -163,7 +168,8 @@ const GumboNode* bodyNode(const GumboNode* root)
 namespace BuiltinPlugins
 {
 
-PlainTextExporter::Result PlainTextExporter::render(const QList<Document>& documents)
+PlainTextExporter::Result PlainTextExporter::render(const QList<Document>& documents,
+                                                       bool includeImageAlt)
 {
     QStringList sections;
     for (const Document& document : documents) {
@@ -179,7 +185,7 @@ PlainTextExporter::Result PlainTextExporter::render(const QList<Document>& docum
             return {{}, tr("Cannot extract all text from %1: the document exceeds the parser limits.")
                             .arg(document.bookPath)};
         }
-        TextWriter writer;
+        TextWriter writer(includeImageAlt);
         if (const auto* body = bodyNode(output->root)) writer.visit(body);
         const QString text = writer.finish();
         if (!text.trimmed().isEmpty()) sections.append(text);
@@ -189,9 +195,9 @@ PlainTextExporter::Result PlainTextExporter::render(const QList<Document>& docum
 }
 
 bool PlainTextExporter::exportToFile(const QList<Document>& documents, const QString& destination,
-                                    QString* error)
+                                    QString* error, bool includeImageAlt)
 {
-    const Result result = render(documents);
+    const Result result = render(documents, includeImageAlt);
     if (!result.ok()) {
         if (error) *error = result.error;
         return false;

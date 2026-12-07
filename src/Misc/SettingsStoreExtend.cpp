@@ -132,6 +132,16 @@ bool SettingsStoreExtend::getIgnoreBlankLine() {
     return ignore;
 }
 
+void SettingsStoreExtend::setExportPlainTextImageAlt(bool enabled)
+{
+    setValue(QStringLiteral("user_preferences/txt_export_image_alt"), enabled);
+}
+
+bool SettingsStoreExtend::exportPlainTextImageAlt() const
+{
+    return value(QStringLiteral("user_preferences/txt_export_image_alt"), false).toBool();
+}
+
 void SettingsStoreExtend::setFindReplaceEnhancedMode(bool isEnhancedMode) {
     setValue("user_preferences/find_replace_enhaced", isEnhancedMode);
 }

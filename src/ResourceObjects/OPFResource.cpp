@@ -1451,17 +1451,21 @@ QHash <QString, QStringList>  OPFResource::GetGuideSemanticNameForPaths()
         semantic_types[bkpath] = names;
     }
 
-    // Cover image semantics don't use reference
+    // Cover image semantics don't use reference. A missing or unclosed manifest
+    // item must not throw out of the book browser refresh.
     int pos  = GetCoverMeta(p);
     if (pos > -1) {
         MetaEntry me = p.m_metadata.at(pos);
         QString cover_id = me.m_atts.value(QString("content"),QString(""));
-        ManifestEntry man = p.m_manifest.at(p.m_idpos[cover_id]);
-        QString apath = Utility::URLDecodePath(man.m_href);
-        QString bkpath = Utility::buildBookPath(apath, GetFolder());
-        QStringList al;
-        al << GuideItems::instance().GetName("cover");
-        semantic_types[bkpath] = al;
+        int manifest_pos = p.m_idpos.value(cover_id, -1);
+        if (manifest_pos >= 0 && manifest_pos < p.m_manifest.count()) {
+            ManifestEntry man = p.m_manifest.at(manifest_pos);
+            QString apath = Utility::URLDecodePath(man.m_href);
+            QString bkpath = Utility::buildBookPath(apath, GetFolder());
+            QStringList al;
+            al << GuideItems::instance().GetName("cover");
+            semantic_types[bkpath] = al;
+        }
     }
     return semantic_types;
 }
@@ -1518,12 +1522,12 @@ void OPFResource::SetResourceAsCoverImage(ImageResource *image_resource)
             p.m_manifest.replace(i, man);
         }
     }
-    // Now add in cover metadata or update manifest properties under epub3                                                                      
+    // EPUB 3 uses the manifest property. Also keep the EPUB 2 meta so readers
+    // that still look up <meta name="cover"> can find the same image.
     if (p.m_package.m_version.startsWith("3")) {
         AddCoverImageProperty(resource_id, p);
-    } else {
-        AddCoverMetaForImage(image_resource, p);
     }
+    AddCoverMetaForImage(image_resource, p);
     UpdateText(p);
 }
 
@@ -1610,16 +1614,13 @@ void OPFResource::ResourceRenamed(const Resource *resource, QString old_full_pat
             p.m_spineattr.m_atts[QString("toc")] = new_id;
         }
     }
-    if (resource->Type() == Resource::ImageResourceType) {
-        // Change meta entry for cover if necessary
-        // Check using IDs since file is already renamed
-        if (IsCoverImageCheck(old_id, p)) {
-            // Add will automatically replace an existing id
-            // Assumes only one cover but removing duplicates
-            // can cause timing issues
-            AddCoverMetaForImage(resource, p);
+        if (resource->Type() == Resource::ImageResourceType) {
+            // The manifest id has already moved to new_id. Keep <meta name="cover">
+            // pointed at that id when this image is the cover.
+            if (IsCoverImageCheck(new_id, p)) {
+                AddCoverMetaForImage(resource, p);
+            }
         }
-    }
     UpdateText(p);
 }
 
