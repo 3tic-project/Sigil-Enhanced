@@ -421,13 +421,58 @@ U RecordRoot(const U &name)
     return L("num");
 }
 
-// The dc:language clean-up shared by both processors.
+bool IsAsciiLetter(char32_t value)
+{
+    return (value >= U'A' && value <= U'Z') || (value >= U'a' && value <= U'z');
+}
+
+bool IsAsciiDigit(char32_t value)
+{
+    return value >= U'0' && value <= U'9';
+}
+
+// The dc:language clean-up shared by both processors. Matches bcp47_utils.
 U CleanLanguage(const std::optional<U> &content)
 {
     const U value = content.value_or(U());
-    const size_t dash = value.find(U'-');
-    if (dash == U::npos) return ReplaceFunctions::Lower(value);
-    return ReplaceFunctions::Lower(value.substr(0, dash)) + L("-") + ReplaceFunctions::Upper(value.substr(dash + 1));
+    U tag = Strip(value);
+    if (tag.empty()) return value;
+    std::replace(tag.begin(), tag.end(), U'_', U'-');
+
+    std::vector<U> subtags;
+    size_t start = 0;
+    while (true) {
+        const size_t end = tag.find(U'-', start);
+        subtags.push_back(tag.substr(start, end == U::npos ? U::npos : end - start));
+        if (end == U::npos) break;
+        start = end + 1;
+    }
+
+    U result;
+    bool inExtension = false;
+    for (size_t i = 0; i < subtags.size(); ++i) {
+        const U &subtag = subtags[i];
+        U normalized;
+        if (inExtension) {
+            normalized = ReplaceFunctions::Lower(subtag);
+        } else if (i == 0) {
+            normalized = ReplaceFunctions::Lower(subtag);
+            if (normalized == L("x")) inExtension = true;
+        } else if (subtag.size() == 1) {
+            normalized = ReplaceFunctions::Lower(subtag);
+            inExtension = true;
+        } else if (subtag.size() == 4 && std::all_of(subtag.begin(), subtag.end(), IsAsciiLetter)) {
+            normalized = ReplaceFunctions::Capitalize(subtag);
+        } else if ((subtag.size() == 2 && std::all_of(subtag.begin(), subtag.end(), IsAsciiLetter)) ||
+                   (subtag.size() == 3 && std::all_of(subtag.begin(), subtag.end(), IsAsciiDigit))) {
+            normalized = ReplaceFunctions::Upper(subtag);
+        } else {
+            normalized = ReplaceFunctions::Lower(subtag);
+        }
+        if (!result.empty()) result += U'-';
+        result += normalized;
+    }
+    return result;
 }
 
 struct Extracted {
@@ -539,8 +584,11 @@ Extracted ExtractEpub3(const U &opf)
         Attrs &attrs = result.records[found->second].attrs;
         attrs.Set(property, entry.content.value_or(U()));
         if (scheme) attrs.Set(L("scheme"), *scheme);
-        if (property == L("alternate-script") && entry.attrs.Has(L("xml:lang")))
-            attrs.Set(L("altlang"), entry.attrs.At(L("xml:lang")));
+        if (property == L("alternate-script")) {
+            U altlang = entry.attrs.Has(L("xml:lang")) ? Strip(entry.attrs.At(L("xml:lang"))) : U();
+            if (altlang.empty()) altlang = L("und");
+            attrs.Set(L("altlang"), altlang);
+        }
         if (refinedId) RemoveFirst(result.ids, *refinedId);
     }
     return result;
@@ -698,8 +746,11 @@ U ApplyEpub3(const U &data, const U &other, std::vector<U> ids, const U &metatag
             refinement.content = content;
             refinement.attrs.Set(L("refines"), L("#") + *id);
             refinement.attrs.Set(L("property"), property);
-            if (property == L("alternate-script") && refines.Has(L("altlang")))
-                refinement.attrs.Set(L("xml:lang"), refines.At(L("altlang")));
+            if (property == L("alternate-script")) {
+                U altlang = refines.Has(L("altlang")) ? Strip(refines.At(L("altlang"))) : U();
+                if (altlang.empty()) altlang = L("und");
+                refinement.attrs.Set(L("xml:lang"), altlang);
+            }
             if ((property == L("role") || property == L("identifier-type") || property == L("title-type") ||
                  property == L("collection-type")) && refines.Has(L("scheme")))
                 refinement.attrs.Set(L("scheme"), refines.At(L("scheme")));

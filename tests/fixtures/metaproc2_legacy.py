@@ -31,7 +31,7 @@ import sys
 import os
 from hrefutils import urldecodepart, urlencodepart
 from metadata_utils_legacy import xmldecode, buildxml, valid_id, OPFMetadataParser
-
+from bcp47_utils import bcp47_normalize
 from collections import OrderedDict
 
 import re
@@ -135,17 +135,11 @@ class MetadataProcessor(object):
                 # strip out extraneous dc namespace defintions on dc tags
                 if "xmlns:dc" in mattr:
                     del mattr["xmlns:dc"]
-                # fix improperly cased language entries
+                # normalize case language entries
                 if mname == "dc:language":
                     if not mcontent:
                         mcontent = ""
-                    if "-" not in mcontent:
-                        mcontent = mcontent.lower()
-                    else:
-                        lang, region = mcontent.split("-", 1)
-                        lang = lang.lower()
-                        region = region.upper()
-                        mcontent = lang + "-" + region
+                    mcontent = bcp47_normalize(mcontent)
                 self.rec.append((mname, mcontent, mattr))
                 ident = mattr.get("id",None)
                 if ident is not None:

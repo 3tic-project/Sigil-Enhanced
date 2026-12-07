@@ -62,6 +62,8 @@ public:
     static bool ReformatMendAll(QList<HTMLResource *> resources);
 
     static bool ReformatAllWithParser(QList <HTMLResource*> resources, XhtmlFormatParser& xfparser);// modified: Prettify xhtml
+    static QString FixPreamble(const QString &source, const QString &version, bool& changes_made);
+
     /**
      * neither svg nor math tags need a namespace prefix defined
      * especially as epub3 now includes them into the html5 spec

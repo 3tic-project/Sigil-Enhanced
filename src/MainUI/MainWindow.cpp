@@ -278,6 +278,7 @@ static const QStringList AUTOMATE_TOOLS = QStringList() <<
     "NormalizeKfxParagraphs" <<
     "OnFailedRunSavedSearchReplaceAll" <<
     "OnSuccessRunSavedSearchReplaceAll" <<
+    "RebaseManifestIDs" <<
     "ReformatCSSMultipleLines" <<
     "ReformatCSSSingleLines" <<
     "RemoveNavFromSpine" <<
@@ -567,6 +568,7 @@ bool MainWindow::Automate(const QStringList &commands)
             else if (cmd == "AddCover")                   success = AddCover();
             else if (cmd == "GenerateTOC")                success = GenerateTOC(true);
             else if (cmd == "CreateHTMLTOC")              success = CreateHTMLTOC();
+            else if (cmd == "RebaseManifestIDs")          success = RebaseManifestIDs();
             else if (cmd == "ReformatCSSMultipleLines")   success = ReformatAllStylesheets(true);
             else if (cmd == "ReformatCSSSingleLines")     success = ReformatAllStylesheets(false);
             // allow some control over what is selected in BookBrowser because some plugins

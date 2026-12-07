@@ -1,4 +1,29 @@
 Sigil-Enhanced-2.8.6.E16
+   Integrated upstream changes queued for Sigil 2.8.7
+   Bug Fixes
+     - force Linux builds of lexborcss to be builts only as static (Thank you sharkcz!)
+     - greatly speed up Add Cover when working with thousands of files
+     - fix css parser bug with comments now getting their own buffer to prevent issues inside selector parsing
+     - fix and improve quickparser.py handling of entities (Thank you BeckyEbook!)
+     - fix for our internal sigil_bs4 element.py to better handle numeric entities and not rule them out in ncx
+     - fix for filenames with ampersand in validation plugins by urlencode and urldecode during plugin use
+     - workaround lexbor css structure parser issues with a plus preceding a digit being simplified away
+     - workaround lexbor css structure parser issue not directly recreating !important
+     - make Change Reading Order dialog set MainWindow as its parent.
+     - fix for sometimes lost index sort ordering during creation
+     - prevent valid language codes from causing exceptions when editing Metadata
+     - prevent crash from trying to replace non-image files using DropTarget or AddExisting
+     - fix to actually use correct UTC time in the OPF (Thank you rinne1998)
+     - speed up for Nav updates when removing files when no Landmarks are impacted (Thank you rinne1998)
+     - fix the MetaData editor handing of meta alternate script properties
+           that are missing their required xml:lang (Thank you rinne1998)
+     - fix for TOC Window remembering its state across refreshes
+     - auto fix xml header and doctype with no warnings if Mend On Open is enabled. (with fixes from BeckyEbook)
+
+   New Features
+     - update to the latest version of the Hunspell es dictionary (version 2.9)
+     - allow the user to specify extra languages via an extra_languages.xml file in Sigil Prefs
+
    New Features
      - Added bilingual translation to the native Agent. It edits the current book in batches and
        can scan, organize terminology, translate, review, or format an entire book or a smaller range.

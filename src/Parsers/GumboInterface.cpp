@@ -1160,14 +1160,15 @@ std::string GumboInterface::get_tag_name(GumboNode *node)
 std::string GumboInterface::build_doctype(GumboNode *node)
 {
     std::string results = "";
-    if (m_version.startsWith('2')) {
+    if (m_version.startsWith('3')) {
+        results.append("<!DOCTYPE html>\n\n");
+        return results; 
+    } else { 
         results.append("<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\"\n");
         results.append("  \"http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd\">\n\n");
         return results;
-    } else if (m_version.startsWith('3')) {
-        results.append("<!DOCTYPE html>\n\n");
-        return results; 
     }
+#if 0
     if (node->v.document.has_doctype) {
         std::string name(node->v.document.name);
         std::string pi(node->v.document.public_identifier);
@@ -1181,6 +1182,7 @@ std::string GumboInterface::build_doctype(GumboNode *node)
         }
     }
     return results;
+#endif
 }
 
 

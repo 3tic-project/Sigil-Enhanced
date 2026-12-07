@@ -664,7 +664,7 @@ void EditTOC::MoveUp()
 	    }
     }
     if (at_boundary) return;
-    
+
     for (const QItemSelectionRange& range : selection) {
         QModelIndex parent = range.parent();
 	    QStandardItem *parent_item = m_TableOfContents->itemFromIndex(parent);

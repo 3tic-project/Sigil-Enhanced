@@ -173,15 +173,19 @@ QSharedPointer<Book> ImportEPUB::GetBook(bool extract_metadata)
 
     bool autofix = ((ss.cleanOn() & CLEANON_OPEN) == CLEANON_OPEN);
     bool checkit = true;
-
-    QFuture<std::pair<HTMLResource*, bool> > html_future;
-    html_future = QtConcurrent::mapped(hresources, std::bind(InitialLoadAndCheckOneHTMLFile, std::placeholders::_1, checkit));
+    bool fix_preamble_made_changes = false;
+    QFuture<std::tuple<HTMLResource*, bool, bool> > html_future;
+    html_future = QtConcurrent::mapped(hresources, std::bind(InitialLoadAndCheckOneHTMLFile, std::placeholders::_1, checkit, autofix));
     for (int i = 0; i < html_future.results().count(); i++) {
-        std::pair<HTMLResource*, bool> res = html_future.resultAt(i);
-        if (!res.second) {
-            non_well_formed.append(res.first);
+        std::tuple<HTMLResource*, bool, bool> res = html_future.resultAt(i);
+        if (!std::get<1>(res)) {
+            non_well_formed.append(std::get<0>(res));
+        }
+        if (std::get<2>(res)) {
+            fix_preamble_made_changes = true;
         }
     }
+    
     if (!non_well_formed.isEmpty()) {
         QStringList problem_files;
         foreach(HTMLResource* htmlres, non_well_formed) {
@@ -263,11 +267,12 @@ QSharedPointer<Book> ImportEPUB::GetBook(bool extract_metadata)
     m_Book->GetFolderKeeper()->PerformInitialLoads();
 
     // Diagnostics alone are not publication edits. Compare the actual OPF
-    // editor projection and separately track repairs to other resources.
+    // editor projection, and treat preamble repairs as edits.
     QString original_opf = OPFResource::DecodeSourceBytes(m_OPFSourceBytes);
     original_opf.replace("\r\n", "\n").replace('\r', '\n')
         .replace(QChar(0x2028), QChar('\n')).replace(QChar(0x2029), QChar('\n'));
-    m_Book->SetModified(applied_changes || m_NCXNotInManifest || m_Book->GetOPF()->GetText() != original_opf);
+    m_Book->SetModified(applied_changes || fix_preamble_made_changes || m_NCXNotInManifest ||
+                        m_Book->GetOPF()->GetText() != original_opf);
     QApplication::restoreOverrideCursor();
     return m_Book;
 }
@@ -1017,11 +1022,13 @@ QString ImportEPUB::PrepareOPFForReading(const QString &source)
 }
 
 
-std::pair<HTMLResource*, bool> ImportEPUB::InitialLoadAndCheckOneHTMLFile(HTMLResource *hresource, bool checkit)
+std::tuple<HTMLResource*, bool, bool> ImportEPUB::InitialLoadAndCheckOneHTMLFile(HTMLResource *hresource,
+                                                                                 bool checkit,
+                                                                                 bool autofix)
 {
-    std::pair<HTMLResource*, bool> res;
-    res.first = hresource;
-    res.second = true;
+    std::tuple<HTMLResource*, bool, bool> res;
+    res = std::make_tuple(hresource, true, false);
+    bool changes_made = false;
 
     QString version = hresource->GetEpubVersion();
 
@@ -1030,13 +1037,21 @@ std::pair<HTMLResource*, bool> ImportEPUB::InitialLoadAndCheckOneHTMLFile(HTMLRe
         hresource->SetText(HTMLEncodingResolver::ReadHTMLFile(hresource->GetFullPath()));
     } catch (...) {
         if (checkit) {
-            res.second = false;
+            std::get<1>(res) = false;
             return res;
         }
     }
+    
     if (checkit) {
+        if (autofix) {
+            QString source = CleanSource::FixPreamble(hresource->GetText(), version, changes_made);
+            if (changes_made) {
+                hresource->SetText(source);
+                std::get<2>(res) = changes_made;
+            }
+        }
         if (!XhtmlDoc::IsDataWellFormed(hresource->GetText(),version)) {
-            res.second = false;
+            std::get<1>(res) = false;
             return res;
         } else {
             QString txt = hresource->GetText();
@@ -1051,7 +1066,7 @@ std::pair<HTMLResource*, bool> ImportEPUB::InitialLoadAndCheckOneHTMLFile(HTMLRe
                     ++uc;
                 }
                 if (lines < 5) {
-                    res.second = false;
+                    std::get<1>(res) = false;
                     return res;
                 };
             }

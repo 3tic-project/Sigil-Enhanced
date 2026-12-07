@@ -1,6 +1,6 @@
 /************************************************************************
 **
-**  Copyright (C) 2016-2024 Kevin B Hendricks, Stratford, Ontario Canada 
+**  Copyright (C) 2016-2026 Kevin B Hendricks, Stratford, Ontario Canada
 **  Copyright (C) 2009-2011 Strahinja Markovic  <strahinja.markovic@gmail.com>
 **
 **  This file is part of Sigil.
@@ -80,7 +80,8 @@ TableOfContents::TableOfContents(QWidget *parent)
     connect(m_TreeView, SIGNAL(clicked(const QModelIndex &)), this, SLOT(ItemClickedHandler(const QModelIndex &)));
     connect(m_TreeView, SIGNAL(activated(const QModelIndex &)), this, SLOT(ItemClickedHandler(const QModelIndex &)));
     connect(&m_RefreshTimer, SIGNAL(timeout()), this, SLOT(Refresh()));
-    connect(m_TOCModel, SIGNAL(RefreshDone()), m_TreeView, SLOT(expandAll()));
+    // connect(m_TOCModel, SIGNAL(RefreshDone()), m_TreeView, SLOT(expandAll()));
+    connect(m_TOCModel, SIGNAL(RefreshDone()), this, SLOT(HandleRefreshDone()));
 }
 
 void TableOfContents::showEvent(QShowEvent *event)
@@ -124,6 +125,9 @@ void TableOfContents::Refresh()
     m_MissingNavigationNotice->setVisible(missingNav);
     if (!source) source = m_Book->GetNCX();
     if (source) m_SourceConnection = connect(source, SIGNAL(Modified()), this, SLOT(StartRefreshDelay()));
+    m_CollapsedSet.clear();
+    QStringList apath;
+    saveCollapsedState(m_TreeView, m_TOCModel, m_TreeView->rootIndex(), m_CollapsedSet, apath);
     m_TOCModel->Refresh();
 }
 
@@ -204,5 +208,59 @@ void TableOfContents::contextMenuEvent(QContextMenuEvent *event)
     menu->exec(mapToGlobal(event->pos()));
     if (!menu.isNull()) {
         delete menu.data();
+    }
+}
+
+void TableOfContents::saveCollapsedState(QTreeView *view, QAbstractItemModel *model,
+                                         const QModelIndex &parent, QSet<QString> &collapsedIds,
+                                         QStringList& apath)
+{
+    if (parent != m_TreeView->rootIndex()) {
+        apath.append(parent.data(Qt::DisplayRole).toString());
+    } else {
+        apath.append("root");
+    }
+    for (int row = 0; row < model->rowCount(parent); ++row) {
+        QModelIndex index = model->index(row, 0, parent);
+        QString id = apath.join(" : ") + " : " + index.data(Qt::DisplayRole).toString();
+        // qDebug() << "Examining: " << id << " with children: " << model->rowCount(index);
+        if (!view->isExpanded(index)) {
+            // qDebug() << "    saving as Collapsed: " << id;
+            collapsedIds.insert(id);
+        }
+        saveCollapsedState(view, model, index, collapsedIds, apath);
+    }
+    apath.removeLast();
+}
+
+void TableOfContents::restoreCollapsedState(QTreeView *view, QAbstractItemModel *model,
+                                            const QModelIndex &parent, const QSet<QString> &collapsedIds,
+                                            QStringList& apath)
+{
+    if (parent != m_TreeView->rootIndex()) {
+        apath.append(parent.data(Qt::DisplayRole).toString());
+    } else {
+        apath.append("root");
+    }
+    for (int row = 0; row < model->rowCount(parent); ++row) {
+        QModelIndex index = model->index(row, 0, parent);
+        QString id = apath.join(" : ") + " : " + index.data(Qt::DisplayRole).toString();
+        if (collapsedIds.contains(id)) {
+            view->setExpanded(index, false);
+        } else {
+            view->setExpanded(index, true);
+        }
+        restoreCollapsedState(view, model, index, collapsedIds, apath);
+    }
+    apath.removeLast();
+}
+
+void TableOfContents::HandleRefreshDone()
+{
+    QStringList apath;
+    if (m_CollapsedSet.isEmpty()) {
+        m_TreeView->expandAll();
+    } else {
+        restoreCollapsedState(m_TreeView, m_TOCModel, m_TreeView->rootIndex(), m_CollapsedSet, apath);
     }
 }
