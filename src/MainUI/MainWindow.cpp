@@ -428,6 +428,9 @@ MainWindow::MainWindow(const QString &openfilepath,
 
 MainWindow::~MainWindow()
 {
+    // Retiring the book can remove tabs while the child widgets are being
+    // destroyed. Those notifications must not call back into this window.
+    if (m_TabManager) disconnect(m_TabManager, nullptr, this, nullptr);
     m_TranslationController.reset();
     ClearTransientSource();
     if (m_RegexWorkbenchDialog) {
