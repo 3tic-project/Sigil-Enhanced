@@ -7639,6 +7639,7 @@ void MainWindow::ExtendUI()
     m_TableOfContents->setObjectName(TABLE_OF_CONTENTS_NAME);
     addDockWidget(Qt::RightDockWidgetArea, m_TableOfContents);
     m_ValidationResultsView = new ValidationResultsView(this);
+    m_ValidationResultsView->SetBookBrowser(m_BookBrowser);
     m_ValidationResultsView->setObjectName(VALIDATION_RESULTS_VIEW_NAME);
     addDockWidget(Qt::BottomDockWidgetArea, m_ValidationResultsView);
     // By default, we want the validation results view to be hidden

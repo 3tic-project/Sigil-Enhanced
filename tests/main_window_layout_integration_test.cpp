@@ -4,6 +4,7 @@
 #include <QCheckBox>
 #include <QDockWidget>
 #include <QEventLoop>
+#include <QFile>
 #include <QFileInfo>
 #include <QResource>
 #include <QLabel>
@@ -23,6 +24,8 @@
 
 #include "Dialogs/PreferenceWidgets/GeneralSettingsWidget.h"
 #include "BookManipulation/Book.h"
+#include "BookManipulation/FolderKeeper.h"
+#include "MainUI/BookBrowser.h"
 #include "MainUI/MainApplication.h"
 #include "MainUI/MainWindow.h"
 #include "MainUI/FindReplace.h"
@@ -116,8 +119,8 @@ void checkPreferences()
     require(settings.rememberWindowLayout(), "Saving the checked preference did not persist");
 }
 
-void checkValidationLayout(MainWindow& window, TabManager& tabs, QDockWidget& browser,
-                           QDockWidget& preview, bool enhanced)
+void checkValidationLayout(MainWindow& window, TabManager& tabs, BookBrowser& browser,
+                           QDockWidget& preview, QDockWidget& toc, bool enhanced)
 {
     auto* validation = window.findChild<ValidationResultsView*>("validationresultsname");
     auto* action = window.findChild<QAction*>("actionWellFormedCheckEpub");
@@ -139,7 +142,7 @@ void checkValidationLayout(MainWindow& window, TabManager& tabs, QDockWidget& br
         const auto windowRect = [&window](const QWidget* widget) {
             return QRect(widget->mapTo(&window, QPoint()), widget->size());
         };
-        const QList<QWidget*> panels {window.centralWidget(), &browser, &preview, validation, agent};
+        const QList<QWidget*> panels {window.centralWidget(), &browser, &preview, &toc, validation, agent};
         for (int i = 0; i < panels.size(); ++i) {
             auto* panel = panels.at(i);
             if (!panel->isVisible() || panel->visibleRegion().isEmpty() || panel->isWindow()) continue;
@@ -198,8 +201,24 @@ void checkValidationLayout(MainWindow& window, TabManager& tabs, QDockWidget& br
         require(!QApplication::overrideCursor(), "The wait cursor stayed active after F7");
         checkGeometry(state);
     };
-    validate("f7-chapter");
+    // Put an unlisted resource in the working copy so the first validation
+    // must refresh the real Book Browser even when using the synthetic EPUB.
+    const QString unlisted = QStringLiteral("validation-layout-unlisted.css");
+    QFile stylesheet(book->GetFolderKeeper()->GetFullPathToMainFolder() + '/' + unlisted);
+    const QByteArray css = "body { margin: 0; }\n";
+    require(stylesheet.open(QIODevice::WriteOnly | QIODevice::NewOnly) && stylesheet.write(css) == css.size(),
+            "Cannot create the unlisted validation resource");
+    stylesheet.close();
+    bool browserRefreshed = false;
+    {
+        QObject observer;
+        QObject::connect(&browser, &BookBrowser::UpdateBrowserSelection, &observer,
+                         [&browserRefreshed] { browserRefreshed = true; });
+        validate("f7-chapter");
+    }
     const QString repaired = opf->GetText();
+    require(repaired.contains(unlisted) && browserRefreshed,
+            "F7 must register the unlisted resource and refresh the Book Browser");
     std::cout << "Opening package tab for F7" << std::endl;
     window.OpenResourceAndWaitUntilLoaded(opf);
     validate("f7-opf-active");
@@ -230,6 +249,7 @@ void checkValidationLayout(MainWindow& window, TabManager& tabs, QDockWidget& br
 int main(int argc, char** argv)
 {
     QCoreApplication::setAttribute(Qt::AA_DisableShaderDiskCache);
+    QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
     QWebEngineUrlScheme scheme("sigil");
     scheme.setSyntax(QWebEngineUrlScheme::Syntax::Path);
     scheme.setFlags(QWebEngineUrlScheme::SecureScheme |
@@ -246,9 +266,14 @@ int main(int argc, char** argv)
     }
     MainApplication app(argc, argv);
     app.setQuitOnLastWindowClosed(false);
-    QResource::registerResource(QCoreApplication::applicationDirPath() + "/../Resources/main.rcc");
 
     try {
+#ifdef Q_OS_WIN
+        const QString iconPath = QCoreApplication::applicationDirPath() + "/iconthemes/main.rcc";
+#else
+        const QString iconPath = QCoreApplication::applicationDirPath() + "/../Resources/main.rcc";
+#endif
+        require(QResource::registerResource(iconPath), "Cannot load the main icon theme for layout testing");
         require(argc == 4, "Expected source root, disposable EPUB and scenario");
         const QString root = QString::fromLocal8Bit(argv[1]);
         const QString input = QString::fromLocal8Bit(argv[2]);
@@ -326,7 +351,7 @@ int main(int argc, char** argv)
         window->show();
         settle();
         openingWarnings.stop();
-        auto* browser = window->findChild<QDockWidget*>("bookbrowser");
+        auto* browser = window->findChild<BookBrowser*>("bookbrowser");
         auto* toc = window->findChild<QDockWidget*>("tableofcontents");
         auto* preview = window->findChild<QDockWidget*>("previewwindow");
         auto* toolbar = window->findChild<QToolBar*>("toolBarFileActions");
@@ -336,7 +361,7 @@ int main(int argc, char** argv)
                 "Cannot find the real dock widgets, toolbar or editor splitter");
 
         if (validation_case) {
-            checkValidationLayout(*window, *tabs, *browser, *preview, scenario.endsWith("plus"));
+            checkValidationLayout(*window, *tabs, *browser, *preview, *toc, scenario.endsWith("plus"));
         } else if (scenario == "dock-paint") {
             window->showNormal();
             window->resize(1500, 900);
@@ -346,7 +371,7 @@ int main(int argc, char** argv)
             require(QMetaObject::invokeMethod(preview, "setTitleText", Qt::DirectConnection,
                                              Q_ARG(QString, QString("Independent Preview title"))),
                     "Cannot set the independent Preview title");
-            for (auto* dock : {browser, toc, preview, validation, clips}) {
+            for (auto* dock : QList<QDockWidget*>{browser, toc, preview, validation, clips}) {
                 window->removeDockWidget(dock);
                 window->addDockWidget(dock == validation ? Qt::BottomDockWidgetArea : Qt::LeftDockWidgetArea, dock);
                 dock->show();

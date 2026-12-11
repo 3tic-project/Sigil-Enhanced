@@ -167,7 +167,7 @@ private:
      * The book being validated.
      */
     QSharedPointer<Book> m_Book;
-    BookBrowser* m_BookBrowser; // modified: correctOPF
+    QPointer<BookBrowser> m_BookBrowser;
 
     bool m_NoProblems;
 
