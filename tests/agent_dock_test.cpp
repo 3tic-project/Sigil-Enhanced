@@ -13,6 +13,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMainWindow>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
@@ -394,12 +395,94 @@ void TestTranscriptFollowing()
     Require(bar->value() == 0, "new conversation must reset the scroll anchor");
 }
 
+void TestLongContextDoesNotSetDockWidth()
+{
+    QMainWindow window;
+    auto *dock = new SigilAgent::AgentDock(&window);
+    auto *preview = new QDockWidget(QStringLiteral("Preview"), &window);
+    preview->setWidget(new QWidget(preview));
+    window.setCentralWidget(new QWidget(&window));
+    window.addDockWidget(Qt::RightDockWidgetArea, preview);
+    window.addDockWidget(Qt::RightDockWidgetArea, dock);
+    window.tabifyDockWidget(preview, dock);
+    window.resize(900, 760);
+    dock->raise();
+    window.show();
+
+    const QString id = QStringLiteral("chapter-1");
+    const QString bookId = QStringLiteral("reader-session");
+    const QString shortFile = QStringLiteral("Text/a.xhtml");
+    dock->setModelName(QStringLiteral("Model"));
+    dock->setBookContext(QStringLiteral("Book"), QStringLiteral("book.epub"), 1, false, 1, bookId);
+    dock->setCurrentFile(shortFile, id);
+    dock->setSelectedFiles({shortFile}, {id});
+    auto *details = dock->findChild<QToolButton*>(QStringLiteral("agentTechnicalDetailsToggle"));
+    details->click();
+    ProcessEventsFor(40);
+    const int compactWidth = dock->minimumSizeHint().width() + 12;
+
+    const auto checkMinimum = [&](const char *message) {
+        ProcessEventsFor(30);
+        Require(dock->minimumSizeHint().width() <= compactWidth, message);
+    };
+    const QString token(160, QLatin1Char('W'));
+    dock->setModelName(token);
+    checkMinimum("a long model identifier enlarged the Agent dock minimum width");
+    SigilAgent::AgentProviderReadiness provider;
+    provider.issue = SigilAgent::AgentProviderSetupIssue::None;
+    provider.displayName = QStringLiteral("Test provider");
+    provider.model = token;
+    provider.endpointHost = token + QStringLiteral(".example");
+    dock->setProviderConfiguration(provider);
+    checkMinimum("long provider details enlarged the Agent dock minimum width");
+    dock->setBookContext(token, token + QStringLiteral(".epub"), 1, false, 1, bookId);
+    checkMinimum("a long book title or EPUB filename enlarged the Agent dock minimum width");
+    const QString path = QStringLiteral("OEBPS/Text/") + token + QStringLiteral(".xhtml");
+    dock->setCurrentFile(path, id);
+    dock->setSelectedFiles({path}, {id});
+    dock->setSelection(id, 100000000, 200000000, QStringLiteral("selection"));
+    checkMinimum("long file or selection labels enlarged the Agent dock minimum width");
+    dock->setBackgroundTaskStatus(QJsonObject {
+        {QStringLiteral("state"), QStringLiteral("partial")},
+        {QStringLiteral("session_id"), QStringLiteral("translation-session")},
+        {QStringLiteral("messages"), QJsonArray {token}}
+    });
+    checkMinimum("a long background task message enlarged the Agent dock minimum width");
+
+    window.resizeDocks({dock}, {compactWidth}, Qt::Horizontal);
+    ProcessEventsFor(40);
+    Require(dock->width() <= compactWidth + 2, "Agent could not return to its compact dock width");
+    const auto *model = dock->findChild<QLabel*>(QStringLiteral("agentModelLabel"));
+    const auto *retry = dock->findChild<QPushButton*>(QStringLiteral("agentRetryButton"));
+    Require(model && retry && model->height() <= qMax(model->sizeHint().height(), retry->height()),
+            "a long model identifier expanded the compact status row vertically");
+    for (const char *name : {"agentChipFile", "agentChipSelectedFiles", "agentChipSelection"}) {
+        const auto *button = dock->findChild<QToolButton*>(QString::fromLatin1(name));
+        Require(button && button->isVisible() &&
+                    dock->rect().contains(QRect(button->mapTo(dock, QPoint()), button->size())),
+                "a context button was clipped out of the narrowed Agent dock");
+    }
+    const auto *file = dock->findChild<QToolButton*>(QStringLiteral("agentChipFile"));
+    Require(file && file->text().contains(path) && file->toolTip().contains(path),
+            "the compact current-file button lost the full path");
+    const auto *selected = dock->findChild<QToolButton*>(QStringLiteral("agentChipSelectedFiles"));
+    Require(selected && selected->text().contains(path) && selected->toolTip().contains(path),
+            "the compact selected-file button lost the full path");
+
+    preview->raise();
+    window.resizeDocks({preview}, {compactWidth}, Qt::Horizontal);
+    ProcessEventsFor(40);
+    Require(preview->width() <= compactWidth + 2,
+            "long Agent labels prevented the tabified Preview from narrowing");
+}
+
 } // namespace
 
 int main(int argc, char *argv[])
 {
     qputenv("QT_QPA_PLATFORM", QByteArray("offscreen"));
     QApplication application(argc, argv);
+    TestLongContextDoesNotSetDockWidth();
     TestTranscriptFollowing();
     SigilAgent::AgentDock dock;
     dock.setSessionId(QStringLiteral("session-full-id"));

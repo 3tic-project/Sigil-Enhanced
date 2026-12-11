@@ -21,6 +21,7 @@
 #include <QEvent>
 #include <QFrame>
 #include <QGuiApplication>
+#include <QHelpEvent>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -38,6 +39,7 @@
 #include <QScopedValueRollback>
 #include <QSet>
 #include <QSignalBlocker>
+#include <QStylePainter>
 #include <QTimer>
 #include <QToolButton>
 #include <QToolTip>
@@ -51,6 +53,104 @@ namespace
 {
 
 constexpr int STREAM_FLUSH_INTERVAL_MS = 33;
+
+class AgentStatusLabel final : public QLabel
+{
+public:
+    explicit AgentStatusLabel(QWidget *parent, bool wrap = true) : QLabel(parent)
+    {
+        setTextFormat(Qt::PlainText);
+        setWordWrap(wrap);
+    }
+
+    QSize minimumSizeHint() const override
+    {
+        return QSize(0, QLabel::minimumSizeHint().height());
+    }
+
+    QSize sizeHint() const override
+    {
+        QSize hint = QLabel::sizeHint();
+        const int preferredCharacters = wordWrap() ? 32 : 20;
+        hint.setWidth(qMin(hint.width(), preferredCharacters * fontMetrics().averageCharWidth()));
+        return hint;
+    }
+
+protected:
+    void paintEvent(QPaintEvent *event) override
+    {
+        if (wordWrap() || width() >= QLabel::minimumSizeHint().width()) {
+            QLabel::paintEvent(event);
+            return;
+        }
+        QStylePainter painter(this);
+        const QRect bounds = contentsRect();
+        const QString visible = fontMetrics().elidedText(text(), Qt::ElideRight, bounds.width());
+        painter.drawItemText(bounds, alignment(), palette(), isEnabled(), visible, foregroundRole());
+    }
+
+    bool event(QEvent *event) override
+    {
+        // Show the complete string when a line is elided or a word is wider
+        // than the label's available width.
+        if (event->type() == QEvent::ToolTip && width() < QLabel::minimumSizeHint().width()) {
+            QString tip = text().toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>"));
+            if (!toolTip().isEmpty()) tip += QStringLiteral("<br><br>") + toolTip().toHtmlEscaped();
+            QToolTip::showText(static_cast<QHelpEvent *>(event)->globalPos(), QStringLiteral("<qt>%1</qt>").arg(tip), this);
+            return true;
+        }
+        return QLabel::event(event);
+    }
+};
+
+class AgentScopeButton final : public QToolButton
+{
+public:
+    AgentScopeButton(const QString &label, QWidget *parent) : QToolButton(parent), m_scopeLabel(label)
+    {
+        setText(label);
+        setToolButtonStyle(Qt::ToolButtonTextOnly);
+        setSizePolicy(QSizePolicy::Preferred, sizePolicy().verticalPolicy());
+    }
+
+    QSize minimumSizeHint() const override
+    {
+        QSize hint = QToolButton::sizeHint();
+        hint.setWidth(qMin(hint.width(), textPadding() + textWidth(m_scopeLabel + QChar(0x2026))));
+        return hint;
+    }
+
+    QSize sizeHint() const override
+    {
+        QSize hint = QToolButton::sizeHint();
+        hint.setWidth(qMin(hint.width(), minimumSizeHint().width() + 16 * fontMetrics().averageCharWidth()));
+        return hint;
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QStyleOptionToolButton option;
+        initStyleOption(&option);
+        option.text = fontMetrics().elidedText(option.text, Qt::ElideRight,
+                                               qMax(0, width() - textPadding()), Qt::TextShowMnemonic);
+        QStylePainter painter(this);
+        painter.drawComplexControl(QStyle::CC_ToolButton, option);
+    }
+
+private:
+    int textWidth(const QString &text) const
+    {
+        return fontMetrics().size(Qt::TextShowMnemonic, text).width();
+    }
+
+    int textPadding() const
+    {
+        return qMax(0, QToolButton::sizeHint().width() - textWidth(text()));
+    }
+
+    const QString m_scopeLabel;
+};
 
 QString kibText(qint64 bytes)
 {
@@ -127,13 +227,12 @@ AgentDock::AgentDock(QWidget *parent) :
     status_layout->setContentsMargins(0, 0, 0, 0);
     m_runState = new QLabel(tr("Idle"), status);
     m_runState->setObjectName(QStringLiteral("agentRunState"));
-    m_modelLabel = new QLabel(status);
+    m_modelLabel = new AgentStatusLabel(status, false);
     m_modelLabel->setObjectName(QStringLiteral("agentModelLabel"));
     m_modelLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_modelLabel->setToolTip(tr("Model is chosen in Preferences → Native Agent"));
-    m_contextScope = new QLabel(status);
+    m_contextScope = new AgentStatusLabel(status, false);
     m_contextScope->setObjectName(QStringLiteral("agentContextScope"));
-    m_contextScope->setWordWrap(true);
     status_layout->addWidget(m_runState);
     status_layout->addWidget(m_modelLabel);
     status_layout->addWidget(m_contextScope, 1);
@@ -143,13 +242,12 @@ AgentDock::AgentDock(QWidget *parent) :
     m_retryButton->setEnabled(false);
     status_layout->addWidget(m_retryButton);
 
-    m_providerStatus = new QLabel(root);
+    m_providerStatus = new AgentStatusLabel(root);
     m_providerStatus->setObjectName(QStringLiteral("agentProviderStatus"));
     m_providerStatus->hide();
 
-    m_bookStatus = new QLabel(root);
+    m_bookStatus = new AgentStatusLabel(root);
     m_bookStatus->setObjectName(QStringLiteral("agentBookStatus"));
-    m_bookStatus->setWordWrap(true);
     m_bookStatus->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_bookStatus->setToolTip(
         tr("Agent plans and tool calls are bound to this open book."));
@@ -162,9 +260,8 @@ AgentDock::AgentDock(QWidget *parent) :
     m_technicalDetailsToggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     m_technicalDetailsToggle->setAccessibleDescription(
         tr("Show request identifiers, timing, token usage, run limits, history and tool budgets, target revision, and scope handles."));
-    m_technicalDetails = new QLabel(root);
+    m_technicalDetails = new AgentStatusLabel(root);
     m_technicalDetails->setObjectName(QStringLiteral("agentTechnicalDetails"));
-    m_technicalDetails->setWordWrap(true);
     m_technicalDetails->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_technicalDetails->hide();
 
@@ -178,21 +275,18 @@ AgentDock::AgentDock(QWidget *parent) :
     m_chipBook->setObjectName(QStringLiteral("agentChipBook"));
     m_chipBook->setCheckable(true);
     m_chipBook->setText(tr("Whole book"));
-    m_chipFile = new QToolButton(chips);
+    m_chipFile = new AgentScopeButton(tr("File"), chips);
     m_chipFile->setObjectName(QStringLiteral("agentChipFile"));
     m_chipFile->setCheckable(true);
-    m_chipFile->setText(tr("File"));
     m_chipFile->setEnabled(false);
-    m_chipSelectedFiles = new QToolButton(chips);
+    m_chipSelectedFiles = new AgentScopeButton(tr("Selected files"), chips);
     m_chipSelectedFiles->setObjectName(QStringLiteral("agentChipSelectedFiles"));
     m_chipSelectedFiles->setCheckable(true);
-    m_chipSelectedFiles->setText(tr("Selected files"));
     m_chipSelectedFiles->setEnabled(false);
-    m_chipSelection = new QToolButton(chips);
+    m_chipSelection = new AgentScopeButton(tr("Selection"), chips);
     m_chipSelection->setObjectName(QStringLiteral("agentChipSelection"));
     m_chipSelection->setCheckable(true);
     m_chipSelection->setChecked(false);
-    m_chipSelection->setText(tr("Selection"));
     m_chipSelection->setEnabled(false);
     m_scopeGroup->addButton(m_chipBook);
     m_scopeGroup->addButton(m_chipFile);
@@ -247,10 +341,8 @@ AgentDock::AgentDock(QWidget *parent) :
     m_locationNotice->setObjectName(QStringLiteral("agentLocationNotice"));
     auto *notice_layout = new QHBoxLayout(m_locationNotice);
     notice_layout->setContentsMargins(0, 0, 0, 0);
-    m_locationNoticeText = new QLabel(m_locationNotice);
+    m_locationNoticeText = new AgentStatusLabel(m_locationNotice);
     m_locationNoticeText->setObjectName(QStringLiteral("agentLocationNoticeText"));
-    m_locationNoticeText->setTextFormat(Qt::PlainText);
-    m_locationNoticeText->setWordWrap(true);
     m_locationNoticeText->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_locationOpenFileButton = new QPushButton(tr("Open file"), m_locationNotice);
     m_locationOpenFileButton->setObjectName(QStringLiteral("agentLocationOpenFileButton"));
@@ -295,9 +387,8 @@ AgentDock::AgentDock(QWidget *parent) :
     taskLayout->setContentsMargins(8, 6, 8, 6);
     taskLayout->setSpacing(3);
     auto *taskHeader = new QHBoxLayout;
-    m_backgroundTitle = new QLabel(m_backgroundTask);
+    m_backgroundTitle = new AgentStatusLabel(m_backgroundTask);
     m_backgroundTitle->setObjectName(QStringLiteral("agentBackgroundTaskTitle"));
-    m_backgroundTitle->setWordWrap(true);
     m_backgroundPause = new QPushButton(tr("Pause"), m_backgroundTask);
     m_backgroundPause->setObjectName(QStringLiteral("agentBackgroundPause"));
     m_backgroundRetry = new QPushButton(tr("Retry unfinished"), m_backgroundTask);
@@ -309,15 +400,12 @@ AgentDock::AgentDock(QWidget *parent) :
     m_backgroundProgress = new QProgressBar(m_backgroundTask);
     m_backgroundProgress->setObjectName(QStringLiteral("agentBackgroundProgress"));
     taskLayout->addWidget(m_backgroundProgress);
-    m_backgroundCounts = new QLabel(m_backgroundTask);
+    m_backgroundCounts = new AgentStatusLabel(m_backgroundTask);
     m_backgroundCounts->setObjectName(QStringLiteral("agentBackgroundTaskCounts"));
-    m_backgroundCounts->setWordWrap(true);
     m_backgroundCounts->setTextInteractionFlags(Qt::TextSelectableByMouse);
     taskLayout->addWidget(m_backgroundCounts);
-    m_backgroundDetail = new QLabel(m_backgroundTask);
+    m_backgroundDetail = new AgentStatusLabel(m_backgroundTask);
     m_backgroundDetail->setObjectName(QStringLiteral("agentBackgroundTaskDetail"));
-    m_backgroundDetail->setWordWrap(true);
-    m_backgroundDetail->setTextFormat(Qt::PlainText);
     taskLayout->addWidget(m_backgroundDetail);
     m_backgroundTask->hide();
     connect(m_backgroundPause, &QPushButton::clicked, this, [this]() {
@@ -583,6 +671,8 @@ void AgentDock::setCurrentFile(const QString &book_path, const QString &resource
     m_chipFile->setEnabled(have);
     m_chipFile->setText(have ? tr("File · %1").arg(book_path.isEmpty() ? resource_id : book_path)
                              : tr("File"));
+    m_chipFile->setToolTip(have ? QStringLiteral("<qt>%1</qt>").arg(m_chipFile->text().toHtmlEscaped())
+                                : QString());
     chooseDefaultScope();
 }
 
@@ -611,9 +701,11 @@ void AgentDock::setSelectedFiles(const QStringList &book_paths,
             ? tr("Selected files · %1").arg(selected)
             : tr("Selected files"));
     }
-    m_chipSelectedFiles->setToolTip(selected > 0
-        ? tr("Attach %1 file(s) selected in Book Browser").arg(selected)
-        : tr("Select one or more files in Book Browser"));
+    const QString hint = selected > 0 ? tr("Attach %1 file(s) selected in Book Browser").arg(selected)
+                                      : tr("Select one or more files in Book Browser");
+    m_chipSelectedFiles->setToolTip(selected == 1
+        ? QStringLiteral("<qt>%1<br>%2</qt>").arg(m_chipSelectedFiles->text().toHtmlEscaped(), hint.toHtmlEscaped())
+        : hint);
     chooseDefaultScope();
 }
 
@@ -629,6 +721,7 @@ void AgentDock::setSelection(const QString &resource_id, int start, int end, con
     const bool have = !resource_id.isEmpty() && end > start;
     m_chipSelection->setEnabled(have);
     m_chipSelection->setText(have ? tr("Selection · %1–%2").arg(start).arg(end) : tr("Selection"));
+    m_chipSelection->setToolTip(have ? m_chipSelection->text() : QString());
     chooseDefaultScope();
 }
 
