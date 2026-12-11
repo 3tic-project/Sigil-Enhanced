@@ -9,6 +9,7 @@ import json
 import random
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 
@@ -281,12 +282,34 @@ def hang_cases(probe):
         assert native_extract(probe, opf, "2.0") is None
 
 
+def alternate_script_language(probe):
+    # Sigil upstream a5190584e defaults missing and blank xml:lang to "und".
+    xml_lang = "{http://www.w3.org/XML/1998/namespace}lang"
+    for attr, expected in (("", "und"), (' xml:lang=""', "und"),
+                           (' xml:lang="  "', "und"), (' xml:lang=" ja-Latn "', "ja-Latn")):
+        source = EPUB3.replace(' xml:lang="ja-Latn"', attr)
+        pieces = native_extract(probe, source, "3.0")
+        language = "  altlang" + US + expected + RS
+        assert language in pieces["data"], repr(attr)
+
+        package = ET.fromstring(native_apply(probe, pieces, source, "3.0"))
+        script = package.find('.//{*}meta[@refines="#title"][@property="alternate-script"]')
+        assert script.text == "Tatoeba" and script.get(xml_lang) == expected, repr(attr)
+
+        # The editor can also submit the script with its language cleared.
+        pieces["data"] = pieces["data"].replace(language, "", 1)
+        package = ET.fromstring(native_apply(probe, pieces, source, "3.0"))
+        script = package.find('.//{*}meta[@refines="#title"][@property="alternate-script"]')
+        assert script.text == "Tatoeba" and script.get(xml_lang) == "und", repr(attr)
+
+
 def main():
     write = "--write-golden" in sys.argv
     probe = Probe([arg for arg in sys.argv[1:] if not arg.startswith("--")][0])
     golden = None if write else json.loads(GOLDEN.read_text(encoding="utf-8"))
     run(probe, golden, write)
     hang_cases(probe)
+    alternate_script_language(probe)
     print("metadata_processor_parity: %(extract)d extracts (%(failed)d legacy failures), %(apply)d applies match" % STATS)
 
 
