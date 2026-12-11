@@ -28,6 +28,7 @@
 #define SIGIL_H
 
 #include <memory>
+#include <QHash>
 #include <QSharedPointer>
 #include <QMainWindow>
 #include <QJsonObject>
@@ -96,6 +97,8 @@ class TranslationController;
 class SelectCharacter;
 class ViewImage;
 class FlowTab;
+class CSSResource;
+class CSSTab;
 class QWidget;
 class FileDropZone;
 class QDragEnterEvent;
@@ -811,6 +814,9 @@ private:
      * @param new_book The new book for editing.
      */
     void SetNewBook(QSharedPointer<Book> new_book);
+    void OpenStylesheetInFloatingWindow(CSSResource *resource);
+    void CloseFloatingStylesheetWindows();
+    void SaveFloatingStylesheets();
     void ReportOpenFileError(const QString &message, const QString &details = QString());
 
     /**
@@ -1169,6 +1175,7 @@ private:
     bool m_FirstTime;
 
     QTimer m_PreviewTimer;
+    QHash<CSSResource *, CSSTab *> m_FloatingStylesheetTabs;
 
     HTMLResource *m_PreviousHTMLResource;
     QString m_PreviousHTMLText;

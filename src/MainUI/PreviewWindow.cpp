@@ -460,7 +460,10 @@ bool PreviewWindow::UpdatePage(QString filename_url, QString text, QList<Element
     }
 
     m_Filepath = filename_url;
-    m_Preview->CustomSetDocument(filename_url, text, m_cache_clear_needed);
+    // A stylesheet can change again while this load is in progress.
+    const bool clear_cache = m_cache_clear_needed;
+    m_cache_clear_needed = false;
+    m_Preview->CustomSetDocument(filename_url, text, clear_cache);
 
     m_progress->setValue(10);
     return true;
@@ -475,7 +478,6 @@ void PreviewWindow::UpdatePageDone()
     
     DBG qDebug() << "PreviewWindow UpdatePage load is Finished";
     DBG qDebug() << "PreviewWindow UpdatePage final step scroll to location";
-    m_cache_clear_needed = false;
 
     // Zoom is handled internally to mPreview just before this is called
     UpdateWindowTitle();

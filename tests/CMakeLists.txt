@@ -1777,6 +1777,11 @@ if(APPLE AND CMAKE_GENERATOR STREQUAL "Ninja" AND CMAKE_BUILD_TYPE STREQUAL "Deb
                 ${CMAKE_BINARY_DIR}
     )
     set_tests_properties(main_window_layout_integration PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
+    add_test(NAME floating_stylesheet_integration
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/run_floating_stylesheet_integration.py
+                ${CMAKE_BINARY_DIR}
+    )
+    set_tests_properties(floating_stylesheet_integration PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
     add_test(NAME book_browser_replace_integration
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/run_book_browser_replace_integration.py
                 ${CMAKE_BINARY_DIR}

@@ -38,6 +38,7 @@
 #include <QGuiApplication>
 #include <QScreen>
 #include <QFileDialog>
+#include <QDialogButtonBox>
 #include <QCheckBox>
 #include <QInputDialog>
 #include <QMessageBox>
@@ -70,6 +71,7 @@
 #include <QReadLocker>
 #include <QPointer>
 #include <QTemporaryDir>
+#include <QVBoxLayout>
 
 #include "BookManipulation/CleanSource.h"
 #include "BookManipulation/Index.h"
@@ -430,6 +432,11 @@ MainWindow::MainWindow(const QString &openfilepath,
 
 MainWindow::~MainWindow()
 {
+    m_IsClosing = true;
+    for (CSSTab *tab : std::as_const(m_FloatingStylesheetTabs)) {
+        delete tab->window();
+    }
+
     // Retiring the book can remove tabs while the child widgets are being
     // destroyed. Those notifications must not call back into this window.
     if (m_TabManager) disconnect(m_TabManager, nullptr, this, nullptr);
@@ -2189,6 +2196,74 @@ void MainWindow::OpenResourceInOtherGroup(Resource *resource)
     }
 }
 
+void MainWindow::OpenStylesheetInFloatingWindow(CSSResource *resource)
+{
+    if (CSSTab *tab = m_FloatingStylesheetTabs.value(resource)) {
+        tab->window()->show();
+        tab->window()->raise();
+        tab->window()->activateWindow();
+        tab->setFocus();
+        return;
+    }
+
+    auto *window = new QDialog(this, Qt::Tool | Qt::WindowCloseButtonHint);
+    window->setObjectName(QStringLiteral("floatingStylesheetEditor"));
+    window->setAttribute(Qt::WA_DeleteOnClose);
+    window->setWindowTitle(resource->ShortPathName());
+    window->setSizeGripEnabled(true);
+    window->addAction(ui.actionSave);
+
+    auto *tab = new CSSTab(resource, -1, -1, window);
+    m_FloatingStylesheetTabs.insert(resource, tab);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, window);
+    buttons->button(QDialogButtonBox::Close)->setAutoDefault(false);
+    auto *layout = new QVBoxLayout(window);
+    layout->addWidget(tab, 1);
+    layout->addWidget(buttons);
+
+    connect(buttons, &QDialogButtonBox::rejected, window, &QDialog::reject);
+    connect(tab, &ContentTab::DeleteMe, window, &QDialog::reject);
+    connect(tab, &ContentTab::TabRenamed, window, [tab, window]() {
+        window->setWindowTitle(tab->GetShortPathName());
+    });
+    connect(tab, &ContentTab::MarkSelectionRequest, tab, &TextTab::MarkSelection);
+    connect(tab, &ContentTab::ClearMarkedTextRequest, tab, &TextTab::ClearMarkedText);
+    connect(tab, &ContentTab::ContentChanged, m_Book.data(), &Book::RefreshModifiedFromTextDocuments,
+            Qt::QueuedConnection);
+    connect(tab, &ContentTab::ContentChanged, this, &MainWindow::UpdatePreviewRequest);
+
+    // Preview also reads stylesheets brought in through CSS @import from disk.
+    const auto diskUpdate = connect(resource, &Resource::ResourceUpdatedOnDisk, this, [this]() {
+        m_PreviewWindow->setCacheClearNeeded();
+        if (!m_IsClosing) UpdatePreviewRequest();
+    });
+    connect(window, &QDialog::finished, this, [this, resource, tab, diskUpdate]() {
+        m_FloatingStylesheetTabs.remove(resource);
+        tab->SaveTabContent();
+        disconnect(diskUpdate);
+    });
+
+    window->resize(560, 440);
+    window->show();
+    tab->setFocus();
+}
+
+void MainWindow::CloseFloatingStylesheetWindows()
+{
+    for (CSSTab *tab : m_FloatingStylesheetTabs.values()) {
+        tab->window()->close();
+    }
+}
+
+void MainWindow::SaveFloatingStylesheets()
+{
+    for (CSSTab *tab : std::as_const(m_FloatingStylesheetTabs)) {
+        if (tab->IsModified()) {
+            tab->SaveTabContent();
+        }
+    }
+}
+
 void MainWindow::OpenResourceAndWaitUntilLoaded(Resource *resource,
         int line_to_scroll_to,
         int position_to_scroll_to,
@@ -2514,6 +2589,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
     if (MaybeSaveDialogSaysProceed()) {
 
         DBG qDebug() << "in close event after maybe save";
+        CloseFloatingStylesheetWindows();
 
         // Retire widgets here and remove the extracted files in one pass.
         // Application shutdown drains pending cleanup after the last window.
@@ -2567,6 +2643,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
         }
 #endif
         m_IsClosing = false;
+        if (!m_FloatingStylesheetTabs.isEmpty()) UpdatePreviewRequest();
     }
 }
 
@@ -4276,6 +4353,9 @@ void MainWindow::ApplicationPaletteChanged()
     // css.  Same for our Preview Window.
     DBG qDebug() << "ApplicationPaletteChanged";
     m_TabManager->PerformThemeChangeRefresh();
+    for (CSSTab *tab : std::as_const(m_FloatingStylesheetTabs)) {
+        tab->ThemeChangeRefresh();
+    }
     if (m_PreviewWindow) {
         m_PreviewWindow->RefreshVisualTypesettingTheme();
     }
@@ -5216,6 +5296,7 @@ void MainWindow::CloseAllTabs()
 
 void MainWindow::SaveTabData()
 {
+    SaveFloatingStylesheets();
     m_TabManager->SaveTabData();
 }
 
@@ -5882,6 +5963,9 @@ void MainWindow::UpdatePreview()
 
     if (m_IsClosing) return;
 
+    // Apply pending CSS to its own file before reloading the current chapter.
+    // Stop the requests raised by these writes since this update handles them.
+    SaveFloatingStylesheets();
     m_PreviewTimer.stop();
 
     DBG qDebug() << "MW: UpdatePreview()";
@@ -6850,6 +6934,7 @@ void MainWindow::SetNewBook(QSharedPointer<Book> new_book)
         m_RegexWorkbenchDialog->CloseForBookChange();
     }
     m_PluginSessionManager->StopAll();
+    CloseFloatingStylesheetWindows();
     m_TabManager->CloseOtherTabs();
     m_TabManager->CloseAllTabs(true);
 #ifndef Q_OS_MAC
@@ -8467,6 +8552,8 @@ void MainWindow::ConnectSignalsToSlots()
             this, SLOT(OpenResource(Resource *)));
     connect(m_BookBrowser, SIGNAL(OpenInOtherEditorGroupRequest(Resource *)),
             this, SLOT(OpenResourceInOtherGroup(Resource *)));
+    connect(m_BookBrowser, &BookBrowser::OpenStylesheetInFloatingWindowRequest,
+            this, &MainWindow::OpenStylesheetInFloatingWindow);
     connect(m_BookBrowser, SIGNAL(MergeResourcesRequest(QList<Resource *>)), this, SLOT(MergeResources(QList<Resource *>)));
     connect(m_BookBrowser, SIGNAL(LinkStylesheetsToResourcesRequest(QList<Resource *>)), this, SLOT(LinkStylesheetsToResources(QList<Resource *>)));
     connect(m_BookBrowser, SIGNAL(LinkJavascriptsToResourcesRequest(QList<Resource *>)), this, SLOT(LinkJavascriptsToResources(QList<Resource *>)));

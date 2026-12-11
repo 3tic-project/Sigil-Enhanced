@@ -2225,6 +2225,10 @@ There always has to be at least one.</source>
         <translation>在另一個編輯器群組中開啟</translation>
     </message>
     <message>
+        <source>Open in Floating Window</source>
+        <translation>在獨立視窗開啟</translation>
+    </message>
+    <message>
         <location filename="../../MainUI/BookBrowser.cpp" line="2208"/>
         <location filename="../../MainUI/BookBrowser.cpp" line="2209"/>
         <source>Add Copy</source>

@@ -30,6 +30,7 @@
 #include <QtWidgets/QPlainTextEdit>
 #include <QtGui/QStandardItem>
 #include <QtCore/QUrl>
+#include <QtCore/QPointer>
 
 #include "Parsers/CSSInfo.h"
 #include "Parsers/HTMLStyleInfo.h"
@@ -788,7 +789,7 @@ private:
     /**
      * The syntax highlighter.
      */
-    QSyntaxHighlighter *m_Highlighter;
+    QPointer<QSyntaxHighlighter> m_Highlighter;
 
     /**
      * The view's current zoom factor.

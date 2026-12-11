@@ -2305,6 +2305,14 @@ bool BookBrowser::SuccessfullySetupContextMenu(const QPoint &point)
     if (resource) {
         m_ContextMenu->addSeparator();
         m_ContextMenu->addAction(m_OpenInOtherGroup);
+        if (item_count == 1) {
+            const QPointer<CSSResource> stylesheet = qobject_cast<CSSResource *>(GetResourceByIndex(index));
+            if (stylesheet) {
+                m_ContextMenu->addAction(tr("Open in Floating Window"), this, [this, stylesheet]() {
+                    if (stylesheet) emit OpenStylesheetInFloatingWindowRequest(stylesheet);
+                });
+            }
+        }
 
         // Normal case handle Delete, Rename, and Move
         if (m_LastContextMenuType != Resource::OPFResourceType &&

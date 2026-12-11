@@ -166,8 +166,6 @@ CodeViewEditor::CodeViewEditor(HighlighterType high_type, bool check_spelling, Q
     if (high_type == CodeViewEditor::Highlight_XHTML) {
         // m_Highlighter = new XHTMLHighlighter(check_spelling, this);
         m_Highlighter = new XHTMLHighlighter2(check_spelling, this);
-    } else if (high_type == CodeViewEditor::Highlight_CSS) {
-        m_Highlighter = new CSSHighlighter(this);
     } else if (high_type == CodeViewEditor::Highlight_JSON) {
         m_Highlighter = new JSONHighlighter(this);
     } else {
@@ -191,7 +189,7 @@ CodeViewEditor::~CodeViewEditor()
     // contentsChanged(). Code View commonly shares a Resource-owned document,
     // so prevent that teardown-only notification from re-entering a FlowTab
     // that is already being destroyed.
-    if (m_Highlighter) {
+    if (m_Highlighter && m_Highlighter->parent() == this) {
         QTextDocument* highlighted_document = m_Highlighter->document();
         if (highlighted_document) {
             const QSignalBlocker blocker(highlighted_document);
@@ -262,8 +260,16 @@ void CodeViewEditor::CustomSetDocument(TextDocument &ndocument)
 {
     SettingsStore settings;
     setDocument(&ndocument);
-    ndocument.setModified(false);
-    if (m_Highlighter) {
+    if (m_hightype == Highlight_CSS) {
+        // Both CSS views share the document's formats and undo history.
+        m_Highlighter = ndocument.findChild<CSSHighlighter *>(QString(), Qt::FindDirectChildrenOnly);
+        if (!m_Highlighter) {
+            m_Highlighter = new CSSHighlighter(&ndocument);
+        }
+    } else {
+        ndocument.setModified(false);
+    }
+    if (m_Highlighter && (m_hightype != Highlight_CSS || m_Highlighter->document() != &ndocument)) {
         m_Highlighter->setDocument(&ndocument);
         // The QSyntaxHighlighter will setup a singleShot timer to do the highlighting
         // in response to setDocument being called. This causes a problem because we

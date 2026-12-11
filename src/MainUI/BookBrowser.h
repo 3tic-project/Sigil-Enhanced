@@ -240,6 +240,7 @@ signals:
      */
     void ResourceActivated(Resource *resource);
     void OpenInOtherEditorGroupRequest(Resource *resource);
+    void OpenStylesheetInFloatingWindowRequest(CSSResource *resource);
 
     /**
      * Emitted when the user wants to view an image in the browser.
