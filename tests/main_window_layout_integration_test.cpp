@@ -1,5 +1,6 @@
 #include "EmbedPython/EmbeddedPython.h" // Python must precede Qt's slots macro.
 
+#include <QAction>
 #include <QCheckBox>
 #include <QDockWidget>
 #include <QEventLoop>
@@ -21,13 +22,18 @@
 #include <stdexcept>
 
 #include "Dialogs/PreferenceWidgets/GeneralSettingsWidget.h"
+#include "BookManipulation/Book.h"
 #include "MainUI/MainApplication.h"
 #include "MainUI/MainWindow.h"
 #include "MainUI/FindReplace.h"
 #include "MainUI/FindReplacePlus.h"
+#include "MainUI/ValidationResultsView.h"
 #include "Misc/SettingsStore.h"
 #include "Misc/SettingsStoreExtend.h"
+#include "ResourceObjects/HTMLResource.h"
+#include "ResourceObjects/OPFResource.h"
 #include "Tabs/TabManager.h"
+#include "Widgets/AlertBox.h"
 
 namespace
 {
@@ -110,6 +116,115 @@ void checkPreferences()
     require(settings.rememberWindowLayout(), "Saving the checked preference did not persist");
 }
 
+void checkValidationLayout(MainWindow& window, TabManager& tabs, QDockWidget& browser,
+                           QDockWidget& preview, bool enhanced)
+{
+    auto* validation = window.findChild<ValidationResultsView*>("validationresultsname");
+    auto* action = window.findChild<QAction*>("actionWellFormedCheckEpub");
+    require(validation && action && action->shortcuts().contains(QKeySequence(Qt::Key_F7)),
+            "The EPUB validation action has no F7 shortcut");
+    const auto book = window.GetCurrentBook();
+    require(!book->GetHTMLResources().isEmpty(), "The test book has no chapter");
+    auto* chapter = book->GetHTMLResources().first();
+    auto* opf = book->GetOPF();
+    auto* search = enhanced ? static_cast<QWidget*>(window.findChild<FindReplacePlus*>())
+                            : static_cast<QWidget*>(window.findChild<FindReplace*>());
+    auto* previewPage = preview.findChild<QWidget*>("webpreview");
+    auto* agent = window.findChild<QDockWidget*>("agentDock");
+    auto* composer = window.findChild<QWidget*>("agentComposer");
+    auto* composerHint = window.findChild<QWidget*>("agentComposerHint");
+    require(search && previewPage && agent && composer && composerHint, "Cannot find the layout test panels");
+
+    const auto checkGeometry = [&](const QString& state) {
+        const auto windowRect = [&window](const QWidget* widget) {
+            return QRect(widget->mapTo(&window, QPoint()), widget->size());
+        };
+        const QList<QWidget*> panels {window.centralWidget(), &browser, &preview, validation, agent};
+        for (int i = 0; i < panels.size(); ++i) {
+            auto* panel = panels.at(i);
+            if (!panel->isVisible() || panel->visibleRegion().isEmpty() || panel->isWindow()) continue;
+            const QRect bounds = windowRect(panel);
+            require(!bounds.isEmpty() && window.rect().contains(bounds),
+                    state + ": " + panel->objectName() + " is clipped by the main window");
+            for (int j = 0; j < i; ++j) {
+                auto* other = panels.at(j);
+                if (!other->isVisible() || other->visibleRegion().isEmpty() || other->isWindow()) continue;
+                require(!bounds.intersects(windowRect(other)),
+                        state + ": " + panel->objectName() + " overlaps " + other->objectName());
+            }
+        }
+        if (search->isVisible()) {
+            require(windowRect(search).top() > windowRect(&tabs).bottom() &&
+                    windowRect(search).width() == windowRect(&tabs).width(),
+                    state + ": the search panel moved away from the editor column");
+        }
+        if (preview.isVisible() && !preview.visibleRegion().isEmpty()) {
+            require(previewPage->isVisible() && previewPage->height() >= previewPage->fontMetrics().lineSpacing(),
+                    state + ": the Preview toolbar is visible but the page is clipped");
+        }
+        if (agent->isVisible() && !agent->visibleRegion().isEmpty()) {
+            require(composerHint->height() >= composerHint->fontMetrics().lineSpacing() &&
+                    windowRect(composerHint).top() > windowRect(composer).bottom(),
+                    state + ": the Agent input overlaps its keyboard hint");
+        }
+        std::cout << "Verified panel geometry: " << state.toStdString() << '\n';
+        const auto pictures = qEnvironmentVariable("SIGIL_LAYOUT_SCREENSHOTS");
+        if (!pictures.isEmpty()) {
+            const QString mode = enhanced ? "plus-" : "original-";
+            require(window.grab().save(pictures + "/" + mode + state + ".png"), "Cannot save the layout capture");
+        }
+    };
+
+    window.showNormal();
+    window.resize(1280, 850);
+    window.addDockWidget(Qt::LeftDockWidgetArea, &browser);
+    window.addDockWidget(Qt::RightDockWidgetArea, &preview);
+    window.splitDockWidget(&preview, agent, Qt::Vertical);
+    window.addDockWidget(Qt::BottomDockWidgetArea, validation);
+    browser.show();
+    preview.show();
+    agent->show();
+    std::cout << "Opening chapter for F7" << std::endl;
+    window.OpenResourceAndWaitUntilLoaded(chapter);
+    require(QMetaObject::invokeMethod(&window, "Find", Qt::DirectConnection), "Cannot show Find");
+    settle();
+
+    const auto validate = [&](const QString& state) {
+        require(action->isEnabled(), "The F7 action is disabled");
+        std::cout << "Running validation: " << state.toStdString() << std::endl;
+        action->trigger();
+        settle();
+        require(validation->isVisible(), "The F7 action did not open validation results");
+        require(!QApplication::overrideCursor(), "The wait cursor stayed active after F7");
+        checkGeometry(state);
+    };
+    validate("f7-chapter");
+    const QString repaired = opf->GetText();
+    std::cout << "Opening package tab for F7" << std::endl;
+    window.OpenResourceAndWaitUntilLoaded(opf);
+    validate("f7-opf-active");
+    tabs.SplitEditorDown();
+    window.OpenResourceAndWaitUntilLoaded(chapter);
+    validate("f7-opf-background");
+    require(opf->GetText() == repaired, "Repeated F7 changed the repaired OPF");
+
+    validation->setFloating(true);
+    preview.setFloating(true);
+    settle();
+    checkGeometry("floating");
+    validation->setFloating(false);
+    preview.setFloating(false);
+    validation->hide();
+    search->hide();
+    tabs.JoinEditorGroups();
+    window.resize(1120, 740);
+    settle();
+    checkGeometry("redocked");
+    require(QMetaObject::invokeMethod(&window, "Find", Qt::DirectConnection), "Cannot reopen Find");
+    window.showMaximized();
+    validate("f7-maximized");
+}
+
 }
 
 int main(int argc, char** argv)
@@ -138,8 +253,10 @@ int main(int argc, char** argv)
         const QString root = QString::fromLocal8Bit(argv[1]);
         const QString input = QString::fromLocal8Bit(argv[2]);
         const QString scenario = QString::fromLocal8Bit(argv[3]);
+        const bool validation_case = scenario.startsWith("f7-layout-");
         DockPaintStyle* paint_style = nullptr;
-        if (scenario.startsWith("search-") || scenario == "dock-paint") {
+        if (scenario.startsWith("search-") || scenario == "dock-paint" ||
+            (validation_case && qEnvironmentVariableIsSet("SIGIL_LAYOUT_WINDOWS_STYLE"))) {
             paint_style = new DockPaintStyle;
             app.setStyle(paint_style);
         }
@@ -151,6 +268,7 @@ int main(int argc, char** argv)
         settings.setPreserveOPFSource(true);
         settings.setCleanOn(0);
         const bool search_case = scenario.startsWith("search-");
+        if (validation_case) SettingsStoreExtend().setFindReplaceEnhancedMode(scenario.endsWith("plus"));
         if (search_case) {
             SettingsStoreExtend extended;
             extended.setFindReplaceEnhancedMode(scenario.endsWith("plus"));
@@ -192,8 +310,22 @@ int main(int argc, char** argv)
         window->setAttribute(Qt::WA_ShowWithoutActivating);
         IgnoreActivation ignore_activation;
         window->installEventFilter(&ignore_activation);
+        QTimer openingWarnings;
+        if (validation_case) {
+            QObject::connect(&openingWarnings, &QTimer::timeout, window.get(), [&]() {
+                for (auto* widget : QApplication::topLevelWidgets()) {
+                    auto* alert = qobject_cast<AlertBox*>(widget);
+                    if (!alert || !alert->isVisible() || alert->parentWidget() != window.get()) continue;
+                    std::cout << "EPUB open message: " << alert->text().toStdString() << std::endl;
+                    if (alert->icon() != AlertBox::Warning) std::exit(EXIT_FAILURE);
+                    QMetaObject::invokeMethod(alert, "accept", Qt::QueuedConnection);
+                }
+            });
+            openingWarnings.start(20);
+        }
         window->show();
         settle();
+        openingWarnings.stop();
         auto* browser = window->findChild<QDockWidget*>("bookbrowser");
         auto* toc = window->findChild<QDockWidget*>("tableofcontents");
         auto* preview = window->findChild<QDockWidget*>("previewwindow");
@@ -203,7 +335,9 @@ int main(int argc, char** argv)
         require(browser && toc && preview && toolbar && tabs && splitter,
                 "Cannot find the real dock widgets, toolbar or editor splitter");
 
-        if (scenario == "dock-paint") {
+        if (validation_case) {
+            checkValidationLayout(*window, *tabs, *browser, *preview, scenario.endsWith("plus"));
+        } else if (scenario == "dock-paint") {
             window->showNormal();
             window->resize(1500, 900);
             auto* validation = window->findChild<QDockWidget*>("validationresultsname");

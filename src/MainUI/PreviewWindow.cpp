@@ -282,6 +282,8 @@ void PreviewWindow::SetupView()
     // so overlays survive WebEngine resize/reparent operations.
     wl->addWidget(m_overlayBase);
     m_wrapper->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    // Other docks must leave room for the page below the Preview title.
+    m_wrapper->setMinimumHeight(m_Preview->fontMetrics().lineSpacing() * 4);
     m_overlayBase->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     m_Preview->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 

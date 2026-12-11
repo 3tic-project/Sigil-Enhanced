@@ -277,12 +277,14 @@ AgentDock::AgentDock(QWidget *parent) :
     m_composer = new QPlainTextEdit(root);
     m_composer->setObjectName(QStringLiteral("agentComposer"));
     m_composer->setPlaceholderText(tr("Ask about this book, plan a change, or describe an edit…"));
-    m_composer->setFixedHeight(96);
+    m_composer->setMinimumHeight(m_composer->fontMetrics().lineSpacing() * 2 + 4);
+    m_composer->setMaximumHeight(96);
     m_composer->installEventFilter(this);
 
     m_composerHint = new QLabel(tr("Enter to send · Shift+Enter for a new line · Stop cancels the in-flight request"), root);
     m_composerHint->setObjectName(QStringLiteral("agentComposerHint"));
     m_composerHint->setStyleSheet(QStringLiteral("color: palette(mid);"));
+    m_composerHint->setWordWrap(true);
 
     m_sendButton = new QPushButton(tr("Send"), root);
     m_sendButton->setObjectName(QStringLiteral("agentSendButton"));
