@@ -268,11 +268,11 @@ Manifest readManifest(const QString &directory)
         field = key;
         if (key == QLatin1String("api")) {
             const int version = xml.attributes().value(QLatin1String("version")).toInt();
-            const QString interface = xml.attributes().value(QLatin1String("interface")).toString();
-            if ((version != 1 && version != 2) || (version == 2 && interface != QLatin1String("live"))) {
+            const QString interfaceName = xml.attributes().value(QLatin1String("interface")).toString();
+            if ((version != 1 && version != 2) || (version == 2 && interfaceName != QLatin1String("live"))) {
                 return fail(QStringLiteral("Use <api version=\"2\" interface=\"live\"/> for Live v2, or omit <api> for Legacy v1."));
             }
-            result.plugin.set_api(version, interface);
+            result.plugin.set_api(version, interfaceName);
             xml.skipCurrentElement();
         } else if (key == QLatin1String("events") || key == QLatin1String("permissions")) {
             const bool events = key == QLatin1String("events");
