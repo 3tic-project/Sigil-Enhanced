@@ -48,6 +48,7 @@
 #include "Tabs/TextTab.h"
 #include "Tabs/FlowTab.h"
 #include "MainUI/FindReplace.h"
+#include "Widgets/FindReplaceScrollArea.h"
 #include "MainUI/SearchBatchCoordinator.h"
 #include "Misc/SettingsStore.h"
 #include "Misc/DefaultReplaceFunctions.h"
@@ -108,12 +109,7 @@ FindReplace::FindReplace(MainWindow *main_window)
       m_menu(nullptr)
 {
     ui.setupUi(this);
-    // The button row's minimum width must not force the main window out of
-    // maximized/fullscreen or make the side docks trade width with each other.
-    setMinimumWidth(0);
-    QSizePolicy find_policy = sizePolicy();
-    find_policy.setHorizontalPolicy(QSizePolicy::Ignored);
-    setSizePolicy(find_policy);
+    new FindReplaceScrollArea(this, ui.frame);
     FindReplaceQLineEdit *find_ledit = new FindReplaceQLineEdit(this);
     ui.cbFind->setLineEdit(find_ledit);
     FindReplaceQLineEdit *replace_ledit = new FindReplaceQLineEdit(this);

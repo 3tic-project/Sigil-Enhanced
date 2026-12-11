@@ -18,6 +18,7 @@
 #include "Tabs/TextTab.h"
 #include "Tabs/FlowTab.h"
 #include "MainUI/FindReplacePlus.h"
+#include "Widgets/FindReplaceScrollArea.h"
 #include "MainUI/SearchBatchCoordinator.h"
 #include "Misc/SettingsStoreExtend.h"
 #include "Misc/Utility.h"
@@ -65,10 +66,7 @@ FindReplacePlus::FindReplacePlus(MainWindow *main_window)
       m_StartingTextLen(-1)
 {
     ui.setupUi(this);
-    setMinimumWidth(0);
-    QSizePolicy find_policy = sizePolicy();
-    find_policy.setHorizontalPolicy(QSizePolicy::Ignored);
-    setSizePolicy(find_policy);
+    new FindReplaceScrollArea(this, ui.frame);
     FindReplaceQLineEdit* prefind_ledit = new FindReplaceQLineEdit(this, true);
     ui.cbPreFind->setLineEdit(prefind_ledit);
     FindReplaceQLineEdit *find_ledit = new FindReplaceQLineEdit(this,true);

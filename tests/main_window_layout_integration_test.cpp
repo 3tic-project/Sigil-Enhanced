@@ -6,12 +6,15 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QMouseEvent>
 #include <QResource>
 #include <QLabel>
 #include <QProxyStyle>
 #include <QStyleFactory>
 #include <QStyleOptionDockWidget>
 #include <QScreen>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSplitter>
 #include <QTimer>
 #include <QToolBar>
@@ -297,7 +300,7 @@ int main(int argc, char** argv)
         if (search_case) {
             SettingsStoreExtend extended;
             extended.setFindReplaceEnhancedMode(scenario.endsWith("plus"));
-            if (scenario.startsWith("search-write-")) {
+            if (scenario.startsWith("search-write-") || scenario.startsWith("search-compact-")) {
                 settings.remove("mainwindow/toolbars");
                 settings.setValue("find_replace/visible", false);
                 extended.setValue("find_replace_plus/visible", false);
@@ -407,7 +410,73 @@ int main(int argc, char** argv)
                         active->width() == tabs->width(),
                         "Search moved away from its original position below the editor");
             };
-            if (scenario.startsWith("search-write-")) {
+            if (scenario.startsWith("search-compact-")) {
+                window->showMaximized();
+                browser->show();
+                preview->show();
+                preview->raise();
+                window->findChild<QDockWidget*>("agentDock")->hide();
+                tabs->SplitEditorDown();
+                auto* validation = window->findChild<QDockWidget*>("validationresultsname");
+                validation->show();
+                settle();
+                // Leave less space than a full search bar under the split editor.
+                validation->setMinimumHeight(validation->minimumSizeHint().height() +
+                                             window->height() - window->minimumHeight() - 40);
+                settle();
+                const QRect maximized = window->geometry();
+                const QSize minimum = window->minimumSize();
+                const int browserWidth = browser->width();
+                const int previewWidth = preview->width();
+                require(window->isMaximized() && active->isHidden(), "Expected a maximized window with search closed");
+                require(QMetaObject::invokeMethod(window.get(), "Find", Qt::DirectConnection), "Cannot open search");
+                settle();
+                require(window->isMaximized() && window->geometry() == maximized && window->minimumSize() == minimum,
+                        "The first Find changed the maximized window geometry or minimum size");
+                require(browser->width() == browserWidth && preview->width() == previewWidth,
+                        "The first Find resized one of the side docks");
+                checkSearchPosition();
+
+                const auto dragTowardOppositeDock = [&](QDockWidget* moving, QDockWidget* opposite, bool fromLeft) {
+                    const QRect editor = window->centralWidget()->geometry();
+                    const int startX = fromLeft ? editor.left() - 1 : editor.right() + 1;
+                    const int targetX = fromLeft ? opposite->geometry().left() : opposite->geometry().right();
+                    const int y = editor.center().y();
+                    const int oldWidth = moving->width();
+                    const int fixedWidth = opposite->width();
+                    const int editorWidth = editor.width();
+                    const auto sendMouse = [&](QEvent::Type type, int x, Qt::MouseButton button, Qt::MouseButtons buttons) {
+                        const QPoint pos(x, y);
+                        QMouseEvent event(type, pos, window->mapToGlobal(pos), button, buttons, Qt::NoModifier);
+                        QApplication::sendEvent(window.get(), &event);
+                        settle();
+                    };
+                    sendMouse(QEvent::MouseButtonPress, startX, Qt::LeftButton, Qt::LeftButton);
+                    sendMouse(QEvent::MouseMove, targetX, Qt::NoButton, Qt::LeftButton);
+                    sendMouse(QEvent::MouseButtonRelease, targetX, Qt::LeftButton, Qt::NoButton);
+                    require(moving->width() > oldWidth && window->centralWidget()->width() < editorWidth,
+                            "Dragging the separator did not resize the dock and editor");
+                    require(opposite->width() == fixedWidth, "Dragging one side squeezed the opposite dock");
+                    checkSearchPosition();
+                };
+                dragTowardOppositeDock(browser, preview, true);
+                auto* scroll = active->findChild<QScrollArea*>();
+                require(scroll && scroll->horizontalScrollBar()->maximum() > 0,
+                        "Search controls are not scrollable in the narrowed editor");
+
+                window->resizeDocks({browser, preview}, {browserWidth, previewWidth}, Qt::Horizontal);
+                settle();
+                dragTowardOppositeDock(preview, browser, false);
+
+                active->hide();
+                window->showFullScreen();
+                settle();
+                const QRect fullscreen = window->geometry();
+                require(QMetaObject::invokeMethod(window.get(), "Find", Qt::DirectConnection), "Cannot reopen search");
+                settle();
+                require(window->isFullScreen() && window->geometry() == fullscreen,
+                        "Find changed the full-screen window geometry");
+            } else if (scenario.startsWith("search-write-")) {
                 window->showNormal();
                 window->setGeometry(window->screen()->availableGeometry().adjusted(30, 40, -30, -40));
                 window->addDockWidget(Qt::LeftDockWidgetArea, browser);

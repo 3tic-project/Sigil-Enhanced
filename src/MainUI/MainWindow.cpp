@@ -49,6 +49,8 @@
 #include <QDragMoveEvent>
 #include <QDropEvent>
 #include <QMimeData>
+#include <QMouseEvent>
+#include <QScopedValueRollback>
 #include <QUrl>
 #include <QtWebEngineWidgets>
 #include <QtWebEngineCore>
@@ -2290,6 +2292,97 @@ void MainWindow::ReportOpenFileError(const QString &message, const QString &deta
     m_LastOpenFileErrors.append({message, details});
     if (!m_IsInitialLoad) ShowLastOpenFileWarnings();
 }
+
+namespace
+{
+
+class SideDockResizeLimiter final : public QObject
+{
+public:
+    explicit SideDockResizeLimiter(QMainWindow* window) : QObject(window), m_Window(window)
+    {
+        window->installEventFilter(this);
+    }
+
+protected:
+    bool eventFilter(QObject*, QEvent* event) override
+    {
+        if (m_Forwarding) return false;
+        switch (event->type()) {
+        case QEvent::MouseButtonPress:
+            beginDrag(*static_cast<QMouseEvent*>(event));
+            break;
+        case QEvent::MouseMove:
+        case QEvent::MouseButtonRelease:
+            if (m_Side != Qt::NoDockWidgetArea) return limitDrag(*static_cast<QMouseEvent*>(event));
+            break;
+        case QEvent::UngrabMouse:
+        case QEvent::WindowDeactivate:
+            m_Side = Qt::NoDockWidgetArea;
+            break;
+        default:
+            break;
+        }
+        return false;
+    }
+
+private:
+    void beginDrag(const QMouseEvent& mouse)
+    {
+        m_Side = Qt::NoDockWidgetArea;
+        QWidget* editor = m_Window->centralWidget();
+        if (mouse.button() != Qt::LeftButton || !editor) return;
+
+        const QRect column = editor->geometry();
+        const QPointF pos = mouse.position();
+        if (pos.y() < column.top() || pos.y() > column.bottom()) return;
+
+        const int gap = m_Window->style()->pixelMetric(QStyle::PM_DockWidgetSeparatorExtent, nullptr, m_Window);
+        const int right = column.right() + 1;
+        const int minimumWidth = editor->minimumSizeHint().expandedTo(editor->minimumSize()).width();
+        const int available = qMax(0, column.width() - minimumWidth);
+        if (pos.x() >= column.left() - gap && pos.x() < column.left()) {
+            m_Side = Qt::LeftDockWidgetArea;
+            m_Limit = pos.x() + available;
+        } else if (pos.x() >= right && pos.x() < right + gap) {
+            m_Side = Qt::RightDockWidgetArea;
+            m_Limit = pos.x() - available;
+        }
+    }
+
+    bool limitDrag(const QMouseEvent& mouse)
+    {
+        const bool releasing = mouse.button() == Qt::LeftButton;
+        if (!releasing && !mouse.buttons().testFlag(Qt::LeftButton)) {
+            m_Side = Qt::NoDockWidgetArea;
+            return false;
+        }
+
+        // Once the editor reaches its minimum width, Qt would take space from
+        // the opposite dock. Limit the drag while letting Qt move the separator.
+        const qreal x = mouse.position().x();
+        const qreal bounded = m_Side == Qt::LeftDockWidgetArea ? qMin(x, m_Limit) : qMax(x, m_Limit);
+        if (releasing) m_Side = Qt::NoDockWidgetArea;
+        if (bounded == x) return false;
+
+        const QPointF delta(bounded - x, 0);
+        QMouseEvent limited(mouse.type(), mouse.position() + delta, mouse.scenePosition() + delta,
+                            mouse.globalPosition() + delta, mouse.button(), mouse.buttons(),
+                            mouse.modifiers(), mouse.pointingDevice());
+        limited.setTimestamp(mouse.timestamp());
+        const QScopedValueRollback<bool> forwarding(m_Forwarding, true);
+        QCoreApplication::sendEvent(m_Window, &limited);
+        return true;
+    }
+
+    QMainWindow* m_Window;
+    Qt::DockWidgetArea m_Side = Qt::NoDockWidgetArea;
+    qreal m_Limit = 0;
+    bool m_Forwarding = false;
+};
+
+}
+
 void MainWindow::showEvent(QShowEvent *event)
 {
     QMainWindow::showEvent(event);
@@ -7618,20 +7711,20 @@ void MainWindow::ExtendUI()
     m_FindReplacePlus->hide();
     // We want a nice frame around the tab manager
     QFrame *frame = new QFrame(this);
-    QLayout *layout = new QVBoxLayout(frame);
-    frame->setLayout(layout);
+    auto* layout = new QVBoxLayout(frame);
     m_TabManager->setObjectName(TAB_MANAGER_NAME);
     m_FindReplace->setObjectName(FIND_REPLACE_NAME);
-    layout->addWidget(m_TabManager);
+    layout->addWidget(m_TabManager, 1);
     layout->addWidget(m_FindReplace);
     layout->addWidget(m_FindReplacePlus);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(1);
+    layout->setSpacing(0);
     // Search's button row is wider than a narrow editor column. Do not let that
     // minimum push the window out of maximized mode or couple the side docks.
     layout->setSizeConstraint(QLayout::SetNoConstraint);
     frame->setObjectName(FRAME_NAME);
     setCentralWidget(frame);
+    new SideDockResizeLimiter(this);
     m_BookBrowser = new BookBrowser(this);
     m_BookBrowser->setObjectName(BOOK_BROWSER_NAME);
     addDockWidget(Qt::LeftDockWidgetArea, m_BookBrowser);
