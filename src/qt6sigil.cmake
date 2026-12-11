@@ -87,6 +87,47 @@ set( EXT_RCC_FILES
     ${PROJECT_BINARY_DIR}/material.rcc
     )
 
+# Keep the build-tree executable runnable from IDEs: the icon themes and UI
+# catalogs are external files, and the packaging targets only copy them into
+# the installer/package directories. Without this, Run/Debug from CLion uses
+# text-only toolbars and falls back to English.
+if ( NOT APPLE )
+    set( BUILD_TREE_ICON_DIR "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/iconthemes" )
+    set( BUILD_TREE_TRANSLATIONS_DIR "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/translations" )
+
+    set( BUILD_TREE_ICON_OUTPUTS )
+    foreach( RCC IN LISTS EXT_RCC_FILES )
+        get_filename_component( RCC_NAME "${RCC}" NAME )
+        list( APPEND BUILD_TREE_ICON_OUTPUTS "${BUILD_TREE_ICON_DIR}/${RCC_NAME}" )
+    endforeach()
+
+    set( BUILD_TREE_TRANSLATION_OUTPUTS )
+    foreach( QM IN LISTS QM_FILES )
+        get_filename_component( QM_NAME "${QM}" NAME )
+        list( APPEND BUILD_TREE_TRANSLATION_OUTPUTS "${BUILD_TREE_TRANSLATIONS_DIR}/${QM_NAME}" )
+    endforeach()
+
+    add_custom_command(
+        OUTPUT ${BUILD_TREE_ICON_OUTPUTS}
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${BUILD_TREE_ICON_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${EXT_RCC_FILES} "${BUILD_TREE_ICON_DIR}"
+        DEPENDS ${EXT_RCC_FILES}
+        COMMENT "Syncing icon themes into the build tree"
+        VERBATIM )
+
+    add_custom_command(
+        OUTPUT ${BUILD_TREE_TRANSLATION_OUTPUTS}
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${BUILD_TREE_TRANSLATIONS_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${QM_FILES} "${BUILD_TREE_TRANSLATIONS_DIR}"
+        DEPENDS ${QM_FILES}
+        COMMENT "Syncing UI translations into the build tree"
+        VERBATIM )
+
+    add_custom_target( sigil_build_tree_resources ALL
+        DEPENDS ${BUILD_TREE_ICON_OUTPUTS} ${BUILD_TREE_TRANSLATION_OUTPUTS} )
+    add_dependencies( sigil_build_tree_resources main fluent material )
+endif()
+
 # Define the Sigil version string for use in source files
 set_source_files_properties( Dialogs/About.cpp PROPERTIES COMPILE_DEFINITIONS SIGIL_FULL_VERSION="${SIGIL_FULL_VERSION}" )
 set_source_files_properties( Misc/Utility.cpp PROPERTIES COMPILE_DEFINITIONS SIGIL_FULL_VERSION="${SIGIL_FULL_VERSION}" )
@@ -227,6 +268,9 @@ endif()
 target_link_libraries( ${PROJECT_NAME} ${LIBS_TO_LINK} Threads::Threads )
 # Direct target builds (including IDE Build Before Run) need the external icon resources.
 add_dependencies( ${PROJECT_NAME} sigil_opencc_data main fluent material )
+if ( NOT APPLE )
+    add_dependencies( ${PROJECT_NAME} sigil_build_tree_resources )
+endif()
 target_compile_definitions( ${PROJECT_NAME} PRIVATE
     SIGIL_OPENCC_BUILD_DATA_DIR="${SIGIL_OPENCC_DATA_DIR}"
 )

@@ -62,7 +62,9 @@ PreferencesWidget::ResultActions LanguageWidget::saveSettings()
 
     SettingsStore settings;
     settings.setDefaultMetadataLang(Language::instance().GetLanguageCode(ui.cbMetadataLanguage->currentText()));
-    settings.setUILanguage(Language::instance().GetLanguageCode(ui.cbUILanguage->currentText()).replace("-", "_"));
+    if (ui.cbUILanguage->currentIndex() >= 0 && !ui.cbUILanguage->currentText().isEmpty()) {
+        settings.setUILanguage(Language::instance().GetLanguageCode(ui.cbUILanguage->currentText()).replace("-", "_"));
+    }
 
     if (ui.cbUILanguage->currentText() != m_UILanguage) {
         results = results | PreferencesWidget::ResultAction_RestartSigil;

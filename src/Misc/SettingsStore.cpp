@@ -175,7 +175,10 @@ SettingsStore::SettingsStore(QString filename)
 QString SettingsStore::uiLanguage()
 {
     clearSettingsGroup();
-    return value(KEY_UI_LANGUAGE, QLocale::system().name()).toString();
+    const QString language = value(KEY_UI_LANGUAGE, QLocale::system().name()).toString().trimmed();
+    // Older builds could persist an empty value when no catalogs were
+    // installed; keep falling back to the system language in that case.
+    return language.isEmpty() ? QLocale::system().name() : language;
 }
 
 QString SettingsStore::uiFont()
@@ -193,7 +196,8 @@ QString SettingsStore::originalUIFont()
 QString SettingsStore::uiIconTheme()
 {
     clearSettingsGroup();
-    return value(KEY_UI_ICON_THEME, "main").toString();
+    const QString theme = value(KEY_UI_ICON_THEME, "main").toString().trimmed();
+    return theme.isEmpty() ? QStringLiteral("main") : theme;
 }
 
 
