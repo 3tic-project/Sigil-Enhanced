@@ -88,6 +88,7 @@ squashfs-root/
 #LOGFILE
 *.log
 .idea/
+.vscode/
 todo/
 !3rdparty/harfbuzz/meson.build
 
