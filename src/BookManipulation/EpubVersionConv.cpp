@@ -1,6 +1,8 @@
 
 #include <QRegExp>
 
+#include <algorithm>
+
 #include "BookManipulation/EpubVersionConv.h"
 #include "BookManipulation/HtmlNamedEntity.h"
 #include "BookManipulation/NcxNavigation.h"
@@ -160,10 +162,11 @@ void EpubVersionConv::convert_opf_to3() {
 		p.m_package.m_atts["xmlns"] = "http://www.idpf.org/2007/opf";
 	}
 	QString prefix = p.m_package.m_atts.value("prefix");
-	if (!prefix.contains("rendition:")) {
-		if (!prefix.isEmpty() && !prefix.endsWith(' ')) prefix += " ";
+	if (!prefix.simplified().split(' ', Qt::SkipEmptyParts).contains("rendition:")) {
+		prefix = prefix.trimmed();
+		if (!prefix.isEmpty()) prefix += ' ';
 		prefix += "rendition: http://www.idpf.org/vocab/rendition/#";
-		p.m_package.m_atts["prefix"] = prefix.trimmed();
+		p.m_package.m_atts["prefix"] = prefix;
 	}
 	//-----------metadata--------------
 	// Keep existing namespace declarations and ensure the ones EPUB 3 uses.
@@ -701,7 +704,8 @@ void EpubVersionConv::convert_opf_to2() {
 	p.parse(m_Book->GetOPF()->GetText());
 	//-----------package---------------
 	QString bookid = p.m_package.m_uniqueid;
-	// Keep xml:lang, dir and id. prefix is an EPUB 3 attribute.
+	const QString prefix = p.m_package.m_atts.value("prefix");
+	// Keep xml:lang, dir and id. Keep prefix only for surviving extensions.
 	p.m_package.m_version = "2.0";
 	p.m_package.m_uniqueid = bookid;
 	p.m_package.m_atts.remove("prefix");
@@ -848,15 +852,29 @@ void EpubVersionConv::convert_opf_to2() {
 	if (p.m_spineattr.m_atts.contains("page-progression-direction")) {
 		p.m_spineattr.m_atts.remove("page-progression-direction");
 	}
-	// handle spine itemref
-	i = -1;
-	foreach(SpineEntry entry, p.m_spine) {
-		++i;
-		if (entry.m_atts.contains("properties")) {
+	// Drop EPUB 3 rendition properties and keep reader extensions.
+	static const QStringList layoutProperties {
+		"page-spread-left", "page-spread-right", "page-spread-center",
+		"layout-pre-paginated", "layout-reflowable",
+		"orientation-auto", "orientation-landscape", "orientation-portrait",
+	};
+	bool hasPrefixedSpineProperty = false;
+	for (SpineEntry &entry : p.m_spine) {
+		if (!entry.m_atts.contains("properties")) continue;
+		QStringList properties = entry.m_atts.value("properties").simplified().split(' ', Qt::SkipEmptyParts);
+		const auto removed = properties.removeIf([](const QString &property) {
+			return layoutProperties.contains(property) || property.startsWith("rendition:")
+				|| property.startsWith("viewport-");
+		});
+		if (properties.isEmpty()) {
 			entry.m_atts.remove("properties");
-			p.m_spine.replace(i, entry);
+			continue;
 		}
+		if (removed) entry.m_atts["properties"] = properties.join(' ');
+		hasPrefixedSpineProperty = hasPrefixedSpineProperty || std::any_of(properties.cbegin(), properties.cend(),
+			[](const QString &property) { return property.contains(':'); });
 	}
+	if (hasPrefixedSpineProperty && !prefix.isEmpty()) p.m_package.m_atts["prefix"] = prefix;
 	// handle guide
 	// The guide element had been handled by MainWindow::GenerateNCXGuideFromNav(),so we don't need to handle it again.
 
