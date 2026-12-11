@@ -24,6 +24,20 @@ find_package( Qt6 ${QT6_NEEDED} COMPONENTS ${PKGS_TO_FIND} REQUIRED )
 find_package(EXPAT REQUIRED)
 find_package(LibXml2 REQUIRED)
 
+get_target_property(QMAKE_EXECUTABLE Qt6::qmake LOCATION)
+function(QUERY_QMAKE VAR RESULT)
+    execute_process(
+        COMMAND ${QMAKE_EXECUTABLE} -query ${VAR}
+        ERROR_VARIABLE error_code
+        OUTPUT_VARIABLE output
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+    )
+    if(NOT error_code)
+        file(TO_CMAKE_PATH "${output}" output)
+        set(${RESULT} ${output} PARENT_SCOPE)
+    endif(NOT error_code)
+endfunction(QUERY_QMAKE)
+
 set(CMAKE_AUTOMOC ON)
 
 if ( NOT DEFINED PKG_SYSTEM_PYTHON )
@@ -80,6 +94,18 @@ qt6_add_binary_resources( material ${MATERIAL_BINARY_QRC_FILES} )
 # Runs lrelease on the specified files
 qt6_add_translation( QM_FILES ${TS_FILES} )
 
+# Standard Qt menus and dialog buttons use their own translation catalogs.
+query_qmake(QT_INSTALL_TRANSLATIONS QT_TRANSLATIONS_DIR)
+set( BUNDLED_QM_FILES ${QM_FILES} )
+foreach( QM IN LISTS QM_FILES )
+    get_filename_component( QM_NAME "${QM}" NAME )
+    string( REGEX REPLACE "^sigil_" "qtbase_" QTBASE_QM_NAME "${QM_NAME}" )
+    set( QTBASE_QM "${QT_TRANSLATIONS_DIR}/${QTBASE_QM_NAME}" )
+    if ( EXISTS "${QTBASE_QM}" )
+        list( APPEND BUNDLED_QM_FILES "${QTBASE_QM}" )
+    endif()
+endforeach()
+
 # Compiled binary resource files
 set( EXT_RCC_FILES
     ${PROJECT_BINARY_DIR}/main.rcc
@@ -102,7 +128,7 @@ if ( NOT APPLE )
     endforeach()
 
     set( BUILD_TREE_TRANSLATION_OUTPUTS )
-    foreach( QM IN LISTS QM_FILES )
+    foreach( QM IN LISTS BUNDLED_QM_FILES )
         get_filename_component( QM_NAME "${QM}" NAME )
         list( APPEND BUILD_TREE_TRANSLATION_OUTPUTS "${BUILD_TREE_TRANSLATIONS_DIR}/${QM_NAME}" )
     endforeach()
@@ -118,8 +144,8 @@ if ( NOT APPLE )
     add_custom_command(
         OUTPUT ${BUILD_TREE_TRANSLATION_OUTPUTS}
         COMMAND ${CMAKE_COMMAND} -E make_directory "${BUILD_TREE_TRANSLATIONS_DIR}"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${QM_FILES} "${BUILD_TREE_TRANSLATIONS_DIR}"
-        DEPENDS ${QM_FILES}
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${BUNDLED_QM_FILES} "${BUILD_TREE_TRANSLATIONS_DIR}"
+        DEPENDS ${BUNDLED_QM_FILES}
         COMMENT "Syncing UI translations into the build tree"
         VERBATIM )
 
@@ -329,23 +355,8 @@ endif()
 
 #############################################################################
 
-get_target_property(QMAKE_EXECUTABLE Qt6::qmake LOCATION)
-function(QUERY_QMAKE VAR RESULT)
-    execute_process(
-        COMMAND ${QMAKE_EXECUTABLE} -query ${VAR}
-        ERROR_VARIABLE error_code
-        OUTPUT_VARIABLE output
-        OUTPUT_STRIP_TRAILING_WHITESPACE
-    )
-    if(NOT error_code)
-        file(TO_CMAKE_PATH "${output}" output)
-        set(${RESULT} ${output} PARENT_SCOPE)
-    endif(NOT error_code)
-endfunction(QUERY_QMAKE)
-
 # For Mac, add frameworks and make a DMG
 if( APPLE )
-    query_qmake(QT_INSTALL_TRANSLATIONS QT_TRANSLATIONS_DIR)
 
     # Set a define that sigil_constants.cpp can then access
     set_property (
@@ -379,7 +390,7 @@ if( APPLE )
     # the only changed input. A POST_BUILD command on Sigil does not run when
     # Ninja regenerates a .qm without relinking the executable.
     set( SIGIL_APP_QM_FILES )
-    foreach( QM IN LISTS QM_FILES )
+    foreach( QM IN LISTS BUNDLED_QM_FILES )
         get_filename_component( QM_FILENAME "${QM}" NAME )
         set( APP_QM "${WORK_DIR}/Sigil.app/Contents/translations/${QM_FILENAME}" )
         add_custom_command(
@@ -395,18 +406,6 @@ if( APPLE )
     endforeach()
     add_custom_target( sigil_app_translations ALL DEPENDS ${SIGIL_APP_QM_FILES} )
     add_dependencies( ${PROJECT_NAME} sigil_app_translations )
-    foreach( QM ${QM_FILES} )
-        # Copy Qt's qm files that coincide with the above
-        # message( "QM = ${QM}")
-        string( REGEX REPLACE "(.*)(sigil_)(.*)(\\.qm)" "\\1;\\2;\\3;\\4" PATH_ELEMENTS "${QM}" )
-        list( GET PATH_ELEMENTS 2 LANG_ID )
-        # message( "LANG_ID = ${LANG_ID}")
-        set( QTBASE_QM ${QT_TRANSLATIONS_DIR}/qtbase_${LANG_ID}.qm )
-        # message( "QTBASE_QM = ${QTBASE_QM}" )
-        if(IS_DIRECTORY "${QTBASE_QM}" )
-            add_custom_command( TARGET ${PROJECT_NAME} POST_BUILD COMMAND cp ${QTBASE_QM} ${WORK_DIR}/Sigil.app/Contents/translations/ )
-        endif()
-    endforeach( QM )
     add_custom_command( TARGET ${PROJECT_NAME} POST_BUILD COMMAND cp ${CMAKE_SOURCE_DIR}/src/Resource_Files/dictionaries/* ${WORK_DIR}/Sigil.app/Contents/hunspell_dictionaries )
     add_custom_command( TARGET ${PROJECT_NAME} POST_BUILD COMMAND cp -r ${CMAKE_SOURCE_DIR}/src/Resource_Files/plugin_launchers/python/* ${WORK_DIR}/Sigil.app/Contents/plugin_launchers/python )
     add_custom_command( TARGET ${PROJECT_NAME} POST_BUILD COMMAND cp -r ${CMAKE_SOURCE_DIR}/src/Resource_Files/python3lib/* ${WORK_DIR}/Sigil.app/Contents/python3lib )
@@ -487,7 +486,6 @@ elseif (MSVC)
     query_qmake(QT_INSTALL_LIBS QT_LIBRARY_DIR)
     query_qmake(QT_INSTALL_BINS QT_INSTALL_BINS)
     query_qmake(QT_INSTALL_PLUGINS QT_PLUGINS_DIR)
-    query_qmake(QT_INSTALL_TRANSLATIONS QT_TRANSLATIONS_DIR)
 
     # Set a define that sigil_constants.cpp can then access
     set_property (
@@ -633,20 +631,9 @@ elseif (MSVC)
 
     # Copy the translation qm files
     add_custom_command( TARGET ${TARGET_FOR_COPY} PRE_BUILD COMMAND cmake -E make_directory ${MAIN_PACKAGE_DIR}/translations/ )
-    foreach( QM ${QM_FILES} )
-        # Copy Sigil's qm files
-        add_custom_command( TARGET ${TARGET_FOR_COPY} POST_BUILD COMMAND cmake -E copy ${QM} ${MAIN_PACKAGE_DIR}/translations/ )
-        # Copy Qt's qm files that coincide with the above
-        # message( "QM = ${QM}")
-        string( REGEX REPLACE "(.*)(sigil_)(.*)(\\.qm)" "\\1;\\2;\\3;\\4" PATH_ELEMENTS "${QM}" )
-        list( GET PATH_ELEMENTS 2 LANG_ID )
-        # message( "LANG_ID = ${LANG_ID}")
-        set( QTBASE_QM ${QT_TRANSLATIONS_DIR}/qtbase_${LANG_ID}.qm )
-        # message( "QTBASE_QM = ${QTBASE_QM}" )
-        if ( EXISTS ${QTBASE_QM} )
-            add_custom_command( TARGET ${TARGET_FOR_COPY} POST_BUILD COMMAND cmake -E copy ${QTBASE_QM} ${MAIN_PACKAGE_DIR}/translations/ )
-        endif()
-    endforeach( QM )
+    add_custom_command( TARGET ${TARGET_FOR_COPY} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${BUNDLED_QM_FILES} "${MAIN_PACKAGE_DIR}/translations/"
+        VERBATIM )
 
     # Extract the MathJax polyfill archive into the package directory
     set( MATHJAX_CUSTOM_DEST ${MAIN_PACKAGE_DIR}/polyfills )
