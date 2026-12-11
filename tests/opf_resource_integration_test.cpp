@@ -1,6 +1,5 @@
 #include "EmbedPython/EmbeddedPython.h"
 
-#include <QApplication>
 #include <QDir>
 #include <QFile>
 #include <QDateTime>
@@ -8,6 +7,7 @@
 #include <QTextCursor>
 #include <QRegularExpression>
 #include <QLabel>
+#include <QTableWidget>
 #include <QTextEdit>
 #include <QTimer>
 #include <cstdlib>
@@ -19,6 +19,9 @@
 #include "BookManipulation/FolderKeeper.h"
 #include "ResourceObjects/OPFResource.h"
 #include "ResourceObjects/OPFSourceBytes.h"
+#include "MainUI/MainApplication.h"
+#include "MainUI/ValidationResultsView.h"
+#include "Tabs/OPFTab.h"
 #include "Widgets/TextDocument.h"
 #include "Importers/ImportEPUB.h"
 #include "Exporters/ExportEPUB.h"
@@ -49,7 +52,7 @@ static QByteArray ReadBytes(const QString &path)
 
 int main(int argc, char **argv)
 {
-    QApplication app(argc, argv);
+    MainApplication app(argc, argv);
     QTimer dialog_guard;
     QObject::connect(&dialog_guard, &QTimer::timeout, [&]() {
         for (QWidget *widget : QApplication::topLevelWidgets()) {
@@ -300,6 +303,34 @@ int main(int argc, char **argv)
         chapter->SetText(QString(chapter->GetText()).replace("Original paragraph", "Changed paragraph"));
         book->SetModified(true);
         ExportEPUB(input + ".edited.epub", book).WriteBook();
+
+        auto *book_opf = book->GetOPF();
+        const QString source_before_repair = book_opf->GetText();
+        const QString wrong_type = QString(source_before_repair).replace(
+            "href='a.xhtml' media-type='application/xhtml+xml'", "href='a.xhtml' media-type='text/plain'");
+        Require(wrong_type != source_before_repair, "Cannot introduce a manifest media type error");
+        book_opf->SetText(wrong_type);
+        OPFTab opf_tab(book_opf);
+        book->SetModified(false);
+        ValidationResultsView validation;
+        validation.SetBook(book);
+        validation.ValidateCurrentBook();
+        validation.hide();
+        app.processEvents();
+        if (book_opf->GetText() != source_before_repair) {
+            std::cerr << "Expected:\n" << source_before_repair.toStdString()
+                      << "\nActual:\n" << book_opf->GetText().toStdString() << '\n';
+            auto *table = validation.findChild<QTableWidget *>();
+            for (int row = 0; row < table->rowCount(); ++row) {
+                if (auto *message = table->item(row, 3)) std::cerr << message->text().toStdString() << '\n';
+            }
+        }
+        Require(book_opf->GetText() == source_before_repair, "Validation changed OPF source outside the repair");
+        Require(book->IsModified(), "OPF repair did not mark the book modified");
+        auto &opf_document = book_opf->GetTextDocumentForWriting();
+        Require(opf_document.isUndoAvailable(), "OPF repair was not recorded in undo history");
+        opf_document.undo();
+        Require(book_opf->GetText() == wrong_type, "Undo did not restore the OPF before validation");
         std::cout << "Native OPF resource regression passed\n";
         return 0;
     } catch (const std::exception &error) {

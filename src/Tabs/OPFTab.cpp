@@ -62,6 +62,9 @@ void OPFTab::AutoFixWellFormedErrors()
 void OPFTab::ConnectSignalsToSlots()
 {
     connect(m_OPFResource, SIGNAL(TextChanging()), this, SLOT(ResourceTextChanging()));
-    connect(m_OPFResource, SIGNAL(Modified()), this, SLOT(ResourceModified()));
+    // Queued so a programmatic OPF replace cannot scroll while setPlainText
+    // is still rebuilding the document. That re-entry crashes on some files
+    // when this tab is open but not the current page.
+    connect(m_OPFResource, SIGNAL(Modified()), this, SLOT(ResourceModified()), Qt::QueuedConnection);
     connect(m_OPFResource, SIGNAL(LoadedFromDisk()), this, SLOT(ReloadTabIfPending()));
 }

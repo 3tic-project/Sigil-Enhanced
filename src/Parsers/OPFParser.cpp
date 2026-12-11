@@ -312,14 +312,14 @@ void BaseParser::parseTag(const QStringView tagstring, MarkupInfo& mi)
 
     // normal tag, extract tag name
     p = skipAnyBlanks(tagstring, 1);
-    if (tagstring.at(p) == '/') {
-        mi.ttype = "end";
-        p++;
-        p = skipAnyBlanks(tagstring, p);
-    }
+    if (p >= taglen) return;
+    const bool end_tag = tagstring.at(p) == '/';
+    if (end_tag) p = skipAnyBlanks(tagstring, p + 1);
     int b = p;
     p = stopWhenContains(tagstring, ">/ \f\t\r\n", p);
+    if (p == b) return;
     mi.tname = Utility::Substring(b, p, tagstring);
+    if (end_tag) mi.ttype = "end";
 
     // handle the possibility of attributes (so begin or single tag type, not end)
     if (mi.ttype.isEmpty()) {

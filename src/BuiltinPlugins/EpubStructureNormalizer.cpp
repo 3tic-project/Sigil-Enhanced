@@ -14,6 +14,7 @@
 #include "BuiltinPlugins/EpubStructureNormalizer.h"
 
 #include <algorithm>
+#include <exception>
 
 #include <QDir>
 #include <QFile>
@@ -28,18 +29,21 @@
 #include <QString>
 #include <QStringList>
 #include <QUrl>
+#include <QWriteLocker>
 #include <QXmlStreamReader>
 
 #include "BookManipulation/Book.h"
 #include "BookManipulation/FolderKeeper.h"
 #include "Misc/HTMLEncodingResolver.h"
 #include "Misc/MediaTypes.h"
+#include "Misc/SettingsStore.h"
 #include "Misc/Utility.h"
 #include "Parsers/OPFParser.h"
 #include "ResourceObjects/CSSResource.h"
 #include "ResourceObjects/HTMLResource.h"
 #include "ResourceObjects/NCXResource.h"
 #include "ResourceObjects/OPFResource.h"
+#include "ResourceObjects/OPFSourcePatch.h"
 #include "ResourceObjects/Resource.h"
 #include "ResourceObjects/SVGResource.h"
 #include "ResourceObjects/TextResource.h"
@@ -2555,16 +2559,31 @@ EpubStructureNormalizer::Result EpubStructureNormalizer::normalizeOpfManifest(co
     }
 
     OPFResource* opf = m_Book->GetOPF();
+    if (!opf->IsLoaded()) {
+        opf->InitialLoad();
+    }
     QString opfpath = opf->GetCurrentBookRelPath();
     if (opfpath.isEmpty()) {
         opfpath = opf->GetRelativePath();
     }
 
-    const QString opf_source = opf->GetText();
+    const QString opf_source = opf->GetSourceText();
+    if (opf_source.trimmed().isEmpty()) {
+        addResult(result, ValidationResult::ResType_Error, opfpath,
+                  QStringLiteral("OPF规范：内容为空，无法修复。"));
+        return result;
+    }
     const OpfSourceIndex opf_index = buildOpfSourceIndex(opf_source);
 
+    const bool preserve_source = SettingsStore().preserveOPFSource();
     OPFParser p;
-    p.parse(opf_source);
+    try {
+        p.parse(preserve_source ? OPFSourcePatch::ModelXml(opf_source) : opf_source);
+    } catch (const std::exception &error) {
+        addResult(result, ValidationResult::ResType_Error, opfpath,
+                  QStringLiteral("OPF规范：无法读取 OPF 文档。%1").arg(QString::fromUtf8(error.what())));
+        return result;
+    }
 
     const ValidationResult::ResType error_type = ValidationResult::ResType_Error;
     const ValidationResult::ResType warning_type = ValidationResult::ResType_Warn;
@@ -2963,7 +2982,25 @@ EpubStructureNormalizer::Result EpubStructureNormalizer::normalizeOpfManifest(co
         result.modified = true;
         if (!options.dryRun) {
             p.m_manifest = new_manifest;
-            opf->SetText(p.convert_to_xml());
+            QString updated = p.convert_to_xml();
+            if (preserve_source) {
+                try {
+                    updated = OPFSourcePatch::ApplyModelUpdate(opf_source, p.original_model_xml(), updated);
+                } catch (const std::exception &error) {
+                    result.modified = result.bookBrowserRefreshRequired;
+                    addResult(result, error_type, opfpath,
+                              QStringLiteral("OPF规范：无法保留源文档并应用修复。%1")
+                                  .arg(QString::fromUtf8(error.what())));
+                    return result;
+                }
+            }
+            // SetText() clears the undo stack and, when called after a background
+            // save, can be overwritten by the delayed cache flush. An undoable
+            // edit stays in the editor whether or not the OPF tab is current.
+            QWriteLocker locker(&opf->GetLock());
+            if (updated != opf_source) {
+                opf->SetTextAsUndoableEdit(updated);
+            }
         }
     }
 
