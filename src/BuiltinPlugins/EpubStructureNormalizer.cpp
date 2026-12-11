@@ -2573,7 +2573,7 @@ EpubStructureNormalizer::Result EpubStructureNormalizer::normalizeOpfManifest(co
                   QStringLiteral("OPF规范：内容为空，无法修复。"));
         return result;
     }
-    const OpfSourceIndex opf_index = buildOpfSourceIndex(opf_source);
+    const OpfSourceIndex opf_index = buildOpfSourceIndex(opf->GetText());
 
     const bool preserve_source = SettingsStore().preserveOPFSource();
     OPFParser p;
@@ -2597,21 +2597,24 @@ EpubStructureNormalizer::Result EpubStructureNormalizer::normalizeOpfManifest(co
                          QStringLiteral("OPF规范：不规范的xmlns属性值【%1】,建议改为\"http://www.idpf.org/2007/opf\"").arg(p.m_package.m_atts["xmlns"]));
     }
 
-    if (!p.m_metans.m_atts.contains("xmlns:dc")) {
-        addLocatedResult(result, error_type, opfpath, opf_index.metadataTag.tagLocation,
-                         QStringLiteral("OPF规范：找不到在metadata节点的xmlns:dc属性，,建议以\"http://purl.org/dc/elements/1.1/\"值补上该属性。"));
-    } else if (p.m_metans.m_atts["xmlns:dc"] != "http://purl.org/dc/elements/1.1/") {
-        addLocatedResult(result, error_type, opfpath, opfAttrLocation(opf_index.metadataTag, QStringLiteral("xmlns:dc")),
-                         QStringLiteral("OPF规范：不规范的xmlns:dc属性值【%1】，建议改为\"http://purl.org/dc/elements/1.1/\"").arg(p.m_metans.m_atts["xmlns:dc"]));
-    }
-
-    if (!p.m_metans.m_atts.contains("xmlns:opf")) {
-        addLocatedResult(result, error_type, opfpath, opf_index.metadataTag.tagLocation,
-                         QStringLiteral("OPF规范：找不到在metadata节点的xmlns:opf属性，建议以\"http://www.idpf.org/2007/opf\"值补上该属性。"));
-    } else if (p.m_metans.m_atts["xmlns:opf"] != "http://www.idpf.org/2007/opf") {
-        addLocatedResult(result, error_type, opfpath, opfAttrLocation(opf_index.metadataTag, QStringLiteral("xmlns:opf")),
-                         QStringLiteral("OPF规范：不规范的xmlns:opf属性值【%1】，建议改为\"http://www.idpf.org/2007/opf\"").arg(p.m_metans.m_atts["xmlns:opf"]));
-    }
+    const auto checkMetadataNamespace = [&](const QString &attribute, const QString &expected) {
+        // The editable source retains declarations that the repair model
+        // moves or drops. A package declaration is inherited by metadata.
+        const auto &tag = opf_index.metadataTag.attrs.contains(attribute)
+            ? opf_index.metadataTag : opf_index.packageTag;
+        const auto found = tag.attrs.constFind(attribute);
+        if (found == tag.attrs.constEnd()) {
+            addLocatedResult(result, error_type, opfpath, opf_index.metadataTag.tagLocation,
+                             QStringLiteral("OPF规范：找不到 metadata 使用的 %1 属性，建议补上值“%2”。")
+                                 .arg(attribute, expected));
+        } else if (found.value() != expected) {
+            addLocatedResult(result, error_type, opfpath, opfAttrLocation(tag, attribute),
+                             QStringLiteral("OPF规范：%1 属性值“%2”不规范，建议改为“%3”。")
+                                 .arg(attribute, found.value(), expected));
+        }
+    };
+    checkMetadataNamespace(QStringLiteral("xmlns:dc"), QStringLiteral("http://purl.org/dc/elements/1.1/"));
+    checkMetadataNamespace(QStringLiteral("xmlns:opf"), QStringLiteral("http://www.idpf.org/2007/opf"));
 
     validateOpfMetadataDiagnostics(result, opfpath, opf_index, p.m_metadata);
 

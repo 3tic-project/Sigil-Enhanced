@@ -317,10 +317,16 @@ int main(int argc, char **argv)
         validation.ValidateCurrentBook();
         validation.hide();
         app.processEvents();
+        auto *table = validation.findChild<QTableWidget *>();
+        Require(table != nullptr, "Validation results table is missing");
+        for (int row = 0; row < table->rowCount(); ++row) {
+            const auto *message = table->item(row, 3);
+            Require(!message || !message->text().contains("xmlns:dc"),
+                    "F7 reported a valid inherited Dublin Core namespace as absent");
+        }
         if (book_opf->GetText() != source_before_repair) {
             std::cerr << "Expected:\n" << source_before_repair.toStdString()
                       << "\nActual:\n" << book_opf->GetText().toStdString() << '\n';
-            auto *table = validation.findChild<QTableWidget *>();
             for (int row = 0; row < table->rowCount(); ++row) {
                 if (auto *message = table->item(row, 3)) std::cerr << message->text().toStdString() << '\n';
             }
