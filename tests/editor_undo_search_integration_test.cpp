@@ -233,7 +233,7 @@ void restartSearch(MainWindow& window, bool plus, bool presearch)
         for (int scope : {0, 1, 2}) { // current file, all HTML files, marked text
             const bool all = scope == 1;
             const bool marked = scope == 2;
-            auto* resource = open(window, all && up ? "OEBPS/b.xhtml" : "OEBPS/a.xhtml");
+            auto* resource = open(window, all && !up ? "OEBPS/b.xhtml" : "OEBPS/a.xhtml");
             auto* code = editor(window);
             code->ClearMarkedText();
             original->ShowHideMarkedText(false);
@@ -265,9 +265,15 @@ void restartSearch(MainWindow& window, bool plus, bool presearch)
             }
             if (up) std::reverse(expected.begin(), expected.end());
             code->ScrollToPosition(up ? resource->GetText().size() : 0);
+            const auto activePath = [&]() {
+                return window.GetCurrentContentTab()->GetLoadedResource()->GetRelativePath();
+            };
+            const QString initialPath = activePath();
             require(QMetaObject::invokeMethod(search, "RestartClicked"), "Cannot prepare initial search");
+            require(activePath() == initialPath, "Restart switched away from the current file");
 
             for (int round = 0; round < 3; ++round) {
+                const QString startPath = activePath();
                 if (round == 1 && !plus) {
                     auto* button = search->findChild<QToolButton*>("restart");
                     require(button, "Restart button is missing");
@@ -277,12 +283,21 @@ void restartSearch(MainWindow& window, bool plus, bool presearch)
                     require(action, "Restart Search action is missing");
                     action->trigger();
                 }
-                for (const auto& match : expected) {
+                require(activePath() == startPath, "Restart switched away from the current file");
+                auto matches = expected;
+                if (all) {
+                    auto first = std::find_if(matches.begin(), matches.end(), [&](const auto& match) {
+                        return match.first == startPath;
+                    });
+                    require(first != matches.end(), "Restart began outside the search fixture");
+                    std::rotate(matches.begin(), first, matches.end());
+                }
+                for (const auto& match : matches) {
                     const QString step = QString("mode=%1 up=%2 scope=%3 round=%4")
                         .arg(plus).arg(up).arg(scope).arg(round);
                     require(invokeBool(search, up ? "DoFindPrevious" : "DoFindNext"),
                             "Search missed a match: " + step);
-                    require(window.GetCurrentContentTab()->GetLoadedResource()->GetRelativePath() == match.first &&
+                    require(activePath() == match.first &&
                             editor(window)->textCursor().selectionStart() == match.second,
                             "Search restarted from the wrong match: " + step);
                 }
