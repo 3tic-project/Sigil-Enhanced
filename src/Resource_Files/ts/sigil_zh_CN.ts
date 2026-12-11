@@ -1855,6 +1855,10 @@ if a sans-serif font-family specified in your CSS</source>
         <source>Convert a vertical-rl (tategaki) EPUB to horizontal-tb with a checkpoint before batch changes.</source>
         <translation>将竖排（vertical-rl）EPUB 转换为横排（horizontal-tb），批量修改前会创建检查点。</translation>
     </message>
+    <message>
+        <source>Rebase all OPF Manifest IDs on current file names.</source>
+        <translation>重置所有 OPF 清单 ID，使其与当前文件名一致。</translation>
+    </message>
 </context>
 <context>
     <name>Book</name>
@@ -2379,6 +2383,14 @@ A file with this name already exists in the book.</source>
 书中已存在同名文件。</translation>
     </message>
     <message><source>Overwrite of image "%1" failed.</source><translation>覆盖图像“%1”失败。</translation></message>
+    <message>
+        <source>The resource file &quot;%1&quot; already exists in the book.
+
+OK to replace?</source>
+        <translation>书中已存在资源文件“%1”。
+
+要替换吗？</translation>
+    </message>
 </context>
 <context>
     <name>CPCompare</name>
@@ -10734,6 +10746,12 @@ Do you want to save your changes?</source>
         <source>Mazandarani</source>
         <translation>马赞德兰语</translation>
     </message>
+    <message>
+        <source>Unable to read extra_languages.xml.&#32;
+Line: %1 Column %2 - %3)</source>
+        <translation>无法读取 extra_languages.xml。
+第 %1 行，第 %2 列：%3</translation>
+    </message>
 </context>
 <context>
     <name>LanguageWidget</name>
@@ -14209,7 +14227,7 @@ This action cannot be reversed.</source>
     <message>
         <location filename="../../MainUI/MainWindow.cpp" line="1674"/>
         <source>Plugin not found: %1</source>
-        <translation>未找到插件：%1</translation>
+        <translation type="vanished">未找到插件：%1</translation>
     </message>
     <message>
         <location filename="../../MainUI/MainWindow.cpp" line="1711"/>
@@ -16053,6 +16071,58 @@ EPUB %2 / 语言 [%3] / 翻页方向 %4
     <message>
         <source>TXT exported to %1.</source>
         <translation>TXT 已导出至 %1。</translation>
+    </message>
+    <message>
+        <source>A sampled range changed. Remove that sample and select it again.</source>
+        <translation>一个样本的文本范围已更改。请移除该样本并重新选择。</translation>
+    </message>
+    <message>
+        <source>A sampled resource changed. Remove that sample and select it again.</source>
+        <translation>一个样本的资源已更改。请移除该样本并重新选择。</translation>
+    </message>
+    <message>
+        <source>Add the requested number of samples.</source>
+        <translation>请添加所需数量的样本。</translation>
+    </message>
+    <message>
+        <source>Build Plugin ZIP…</source>
+        <translation>构建插件 ZIP…</translation>
+    </message>
+    <message>
+        <source>Choose %1–%2 resources in Book Browser. The current selection contains %3.</source>
+        <translation>请在书籍浏览器中选择 %1–%2 个资源。当前选中了 %3 个。</translation>
+    </message>
+    <message>
+        <source>Choose a path or select up to 16 input files.</source>
+        <translation>选择一个路径或最多 16 个输入文件。</translation>
+    </message>
+    <message>
+        <source>Choose a smaller sample (up to %1 UTF-16 units).</source>
+        <translation>请选择较小的样本（最多 %1 个 UTF-16 代码单元）。</translation>
+    </message>
+    <message>
+        <source>Enter an answer or cancel the request.</source>
+        <translation>请输入回答，或取消请求。</translation>
+    </message>
+    <message>
+        <source>One of the paths is unavailable. Choose the paths again.</source>
+        <translation>其中一个路径不可用。请重新选择路径。</translation>
+    </message>
+    <message>
+        <source>Plugin Logs</source>
+        <translation>插件日志</translation>
+    </message>
+    <message>
+        <source>Plugin Version History…</source>
+        <translation>插件版本历史…</translation>
+    </message>
+    <message>
+        <source>Select XHTML in the current Code View tab.</source>
+        <translation>请在当前“代码视图”标签页中选取 XHTML。</translation>
+    </message>
+    <message>
+        <source>Select a nonempty text range in Code View.</source>
+        <translation>请在代码视图中选择非空文本。</translation>
     </message>
 </context>
 <context>
@@ -20691,11 +20761,11 @@ EPUB %2 / 语言 [%3] / 翻页方向 %4
     </message>
     <message>
         <source>Export image alt text as [图片：alt]</source>
-        <translation>导出图片替代文本，格式为 [图片：alt名]</translation>
+        <translation>导出图片替代文本，格式为 [图片：alt]</translation>
     </message>
     <message>
         <source>Off by default. When enabled, each non-empty image alt is written as [图片：alt].</source>
-        <translation>默认关闭。勾选后，每张图片的非空 alt 会写成 [图片：alt名]。</translation>
+        <translation>默认关闭。启用后，非空的图片替代文本将按 [图片：alt] 格式写入。</translation>
     </message>
     <message>
         <location filename="../../Form_Files/PModifiedVerPrefs.ui" line="82"/>
@@ -20748,6 +20818,167 @@ EPUB %2 / 语言 [%3] / 翻页方向 %4
     </message>
 </context>
 <context>
+    <name>PluginDB</name>
+    <message>
+        <source>Plugin not found: %1</source>
+        <translation>找不到插件：%1</translation>
+    </message>
+    <message>
+        <source>The installed plugin changed: %1</source>
+        <translation>已安装的插件已发生变化：%1</translation>
+    </message>
+</context>
+<context>
+    <name>PluginDeploymentDialog</name>
+    <message>
+        <source>%1 · %2 · %3</source>
+        <translation>%1 · %2 · %3</translation>
+    </message>
+    <message>
+        <source>Build Plugin ZIP</source>
+        <translation>构建插件 ZIP</translation>
+    </message>
+    <message>
+        <source>Building and verifying the archive…</source>
+        <translation>正在构建并验证压缩包…</translation>
+    </message>
+    <message>
+        <source>Choose plugin source folder</source>
+        <translation>选择插件源文件夹</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <source>Current source digest %1</source>
+        <translation>当前源文件摘要：%1</translation>
+    </message>
+    <message>
+        <source>Installed plugin</source>
+        <translation>已安装的插件</translation>
+    </message>
+    <message>
+        <source>No installed plugins.</source>
+        <translation>没有已安装的插件。</translation>
+    </message>
+    <message>
+        <source>No versions have been saved for this plugin.</source>
+        <translation>此插件没有已保存的版本。</translation>
+    </message>
+    <message>
+        <source>Plugin Version History</source>
+        <translation>插件版本历史</translation>
+    </message>
+    <message>
+        <source>Plugin ZIP (*.zip)</source>
+        <translation>插件 ZIP (*.zip)</translation>
+    </message>
+    <message>
+        <source>Prior plugin versions</source>
+        <translation>插件的历史版本</translation>
+    </message>
+    <message>
+        <source>Restore selected version</source>
+        <translation>恢复所选版本</translation>
+    </message>
+    <message>
+        <source>Restored %1. Run ID %2</source>
+        <translation>已恢复 %1。运行 ID：%2</translation>
+    </message>
+    <message>
+        <source>Save Plugin ZIP</source>
+        <translation>保存插件 ZIP</translation>
+    </message>
+    <message>
+        <source>Saved %1</source>
+        <translation>已保存 %1</translation>
+    </message>
+</context>
+<context>
+    <name>PluginLogsDialog</name>
+    <message>
+        <source> · error %1</source>
+        <translation> · 错误 %1</translation>
+    </message>
+    <message>
+        <source>%1 RPC events and %2 recovery events omitted.
+</source>
+        <translation>已省略 %1 个 RPC 事件和 %2 个恢复事件。
+</translation>
+    </message>
+    <message>
+        <source>%1 output bytes omitted.
+</source>
+        <translation>已省略 %1 字节输出。
+</translation>
+    </message>
+    <message>
+        <source>%1 · %2 ms · %3 response bytes</source>
+        <translation>%1 · %2 毫秒 · 响应 %3 字节</translation>
+    </message>
+    <message>
+        <source>Applied changes were rolled back.
+</source>
+        <translation>已回滚应用的改动。
+</translation>
+    </message>
+    <message>
+        <source>Exit code: %1
+</source>
+        <translation>退出代码：%1
+</translation>
+    </message>
+    <message>
+        <source>Filter by plugin, runtime, source, status or run ID</source>
+        <translation>按插件、运行环境、来源、状态或运行 ID 筛选</translation>
+    </message>
+    <message>
+        <source>Filter plugin runs</source>
+        <translation>筛选插件运行记录</translation>
+    </message>
+    <message>
+        <source>Log directory: %1</source>
+        <translation>日志目录：%1</translation>
+    </message>
+    <message>
+        <source>No matching plugin runs.</source>
+        <translation>没有匹配的插件运行记录。</translation>
+    </message>
+    <message>
+        <source>Plugin Logs</source>
+        <translation>插件日志</translation>
+    </message>
+    <message>
+        <source>Plugin runs</source>
+        <translation>插件运行记录</translation>
+    </message>
+    <message>
+        <source>Plugin version %1
+</source>
+        <translation>插件版本 %1
+</translation>
+    </message>
+    <message>
+        <source>Rollback reported %1 errors.
+</source>
+        <translation>回滚时出现 %1 个错误。
+</translation>
+    </message>
+    <message>
+        <source>Run events</source>
+        <translation>运行事件</translation>
+    </message>
+    <message>
+        <source>Showing the latest events. Earlier events are in the JSONL file.
+
+</source>
+        <translation>当前显示最新事件。较早的事件在 JSONL 文件中。
+
+</translation>
+    </message>
+</context>
+<context>
     <name>PluginRunner</name>
     <message>
         <location filename="../../Form_Files/PluginRunner.ui" line="14"/>
@@ -20792,7 +21023,7 @@ EPUB %2 / 语言 [%3] / 翻页方向 %4
     <message>
         <location filename="../../Dialogs/PluginRunner.cpp" line="127"/>
         <source>Error: A plugin by that name does not exist</source>
-        <translation>错误：不存在同名插件</translation>
+        <translation type="vanished">错误：不存在同名插件</translation>
     </message>
     <message>
         <location filename="../../Dialogs/PluginRunner.cpp" line="161"/>
@@ -21069,6 +21300,14 @@ Are you Sure You Want to Continue?</source>
         <source>Live plugin timed out.</source>
         <translation>实时插件已超时。</translation>
     </message>
+    <message>
+        <source>The development test was cancelled.</source>
+        <translation>开发测试已取消。</translation>
+    </message>
+    <message>
+        <source>The plugin target closed.</source>
+        <translation>插件的目标书籍已关闭。</translation>
+    </message>
 </context>
 <context>
     <name>PluginWidget</name>
@@ -21259,13 +21498,13 @@ Are you Sure You Want to Continue?</source>
         <location filename="../../Dialogs/PreferenceWidgets/PluginWidget.cpp" line="281"/>
         <location filename="../../Dialogs/PreferenceWidgets/PluginWidgetExt.cpp" line="92"/>
         <source>Error: Plugin Could Not be Unzipped.</source>
-        <translation>未能解压插件。</translation>
+        <translation type="vanished">未能解压插件。</translation>
     </message>
     <message>
         <location filename="../../Dialogs/PreferenceWidgets/PluginWidget.cpp" line="284"/>
         <location filename="../../Dialogs/PreferenceWidgets/PluginWidgetExt.cpp" line="95"/>
         <source>Error: Plugin not a valid Sigil plugin.</source>
-        <translation>不是有效的Sigil插件</translation>
+        <translation type="vanished">不是有效的Sigil插件</translation>
     </message>
     <message>
         <location filename="../../Dialogs/PreferenceWidgets/PluginWidget.cpp" line="323"/>
@@ -21301,6 +21540,10 @@ Are you Sure You Want to Continue?</source>
         <location filename="../../Dialogs/PreferenceWidgets/PluginWidgetExt.cpp" line="15"/>
         <source>Are you sure to remove these selected plugins?</source>
         <translation>确定要移除这些选中的插件吗？</translation>
+    </message>
+    <message>
+        <source>Could not remove these plugins: %1</source>
+        <translation>无法移除以下插件：%1</translation>
     </message>
 </context>
 <context>
@@ -27832,6 +28075,54 @@ Continue using the requested filename?</source>
     <message>
         <source>Translating</source>
         <translation>翻译中</translation>
+    </message>
+    <message>
+        <source>%1 of %2 samples added.</source>
+        <translation>已添加 %2 个样本中的 %1 个。</translation>
+    </message>
+    <message>
+        <source>Add current selection</source>
+        <translation>添加当前选区</translation>
+    </message>
+    <message>
+        <source>Cancel request</source>
+        <translation>取消请求</translation>
+    </message>
+    <message>
+        <source>Choose local paths</source>
+        <translation>选择本地路径</translation>
+    </message>
+    <message>
+        <source>Choose paths…</source>
+        <translation>选择路径…</translation>
+    </message>
+    <message>
+        <source>Confirm</source>
+        <translation>确认</translation>
+    </message>
+    <message>
+        <source>Remove sample</source>
+        <translation>移除样本</translation>
+    </message>
+    <message>
+        <source>Sample label (optional)</source>
+        <translation>样本标签（可选）</translation>
+    </message>
+    <message>
+        <source>Select files or resource groups in Book Browser, then confirm.</source>
+        <translation>在书籍浏览器中选择文件或资源组，然后确认。</translation>
+    </message>
+    <message>
+        <source>Select text in Code View and add %1–%2 samples.</source>
+        <translation>在代码视图中选取文本，添加 %1–%2 个样本。</translation>
+    </message>
+    <message>
+        <source>The chosen local paths will be included in the tool result.</source>
+        <translation>所选的本地路径将包含在工具结果中。</translation>
+    </message>
+    <message>
+        <source>Waiting for your input</source>
+        <translation>等待输入</translation>
     </message>
 </context>
 <context>

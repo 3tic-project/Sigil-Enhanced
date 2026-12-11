@@ -1847,6 +1847,10 @@ if a sans-serif font-family specified in your CSS</source>
         <source>Convert a vertical-rl (tategaki) EPUB to horizontal-tb with a checkpoint before batch changes.</source>
         <translation>縦組み（vertical-rl）EPUB を横組み（horizontal-tb）に変換します。一括変更前にチェックポイントを作成します。</translation>
     </message>
+    <message>
+        <source>Rebase all OPF Manifest IDs on current file names.</source>
+        <translation>OPF マニフェストのすべての ID を現在のファイル名に合わせて付け直します。</translation>
+    </message>
 </context>
 <context>
     <name>Book</name>
@@ -2371,6 +2375,14 @@ A file with this name already exists in the book.</source>
 同じ名前のファイルが書籍内にすでに存在します。</translation>
     </message>
     <message><source>Overwrite of image "%1" failed.</source><translation>画像「%1」の上書きに失敗しました。</translation></message>
+    <message>
+        <source>The resource file &quot;%1&quot; already exists in the book.
+
+OK to replace?</source>
+        <translation>リソースファイル「%1」はすでに本に存在します。
+
+置き換えますか？</translation>
+    </message>
 </context>
 <context>
     <name>CPCompare</name>
@@ -10724,6 +10736,12 @@ Do you want to save your changes?</source>
         <source>Mazandarani</source>
         <translation>マーザンダラーン語</translation>
     </message>
+    <message>
+        <source>Unable to read extra_languages.xml.&#32;
+Line: %1 Column %2 - %3)</source>
+        <translation>extra_languages.xml を読み込めません。
+%1 行 %2 列：%3</translation>
+    </message>
 </context>
 <context>
     <name>LanguageWidget</name>
@@ -15084,7 +15102,7 @@ This action cannot be reversed.</source>
     <message>
         <location filename="../../MainUI/MainWindow.cpp" line="1674"/>
         <source>Plugin not found: %1</source>
-        <translation>プラグインが見つかりません: %1</translation>
+        <translation type="vanished">プラグインが見つかりません: %1</translation>
     </message>
     <message>
         <location filename="../../MainUI/MainWindow.cpp" line="1711"/>
@@ -16042,6 +16060,58 @@ EPUB %2 / 言語 [%3] / ページ進行方向 %4
     <message>
         <source>TXT exported to %1.</source>
         <translation>TXT を %1 にエクスポートしました。</translation>
+    </message>
+    <message>
+        <source>A sampled range changed. Remove that sample and select it again.</source>
+        <translation>サンプルのテキスト範囲が変更されました。そのサンプルを削除して選び直してください。</translation>
+    </message>
+    <message>
+        <source>A sampled resource changed. Remove that sample and select it again.</source>
+        <translation>サンプルのリソースが変更されました。そのサンプルを削除して選び直してください。</translation>
+    </message>
+    <message>
+        <source>Add the requested number of samples.</source>
+        <translation>指定された数のサンプルを追加してください。</translation>
+    </message>
+    <message>
+        <source>Build Plugin ZIP…</source>
+        <translation>プラグイン ZIP を作成…</translation>
+    </message>
+    <message>
+        <source>Choose %1–%2 resources in Book Browser. The current selection contains %3.</source>
+        <translation>ブックブラウザーで %1～%2 個のリソースを選択してください。現在 %3 個が選択されています。</translation>
+    </message>
+    <message>
+        <source>Choose a path or select up to 16 input files.</source>
+        <translation>パスを 1 つ、または入力ファイルを最大 16 個選択してください。</translation>
+    </message>
+    <message>
+        <source>Choose a smaller sample (up to %1 UTF-16 units).</source>
+        <translation>小さいサンプルを選択してください（UTF-16 コード単位で最大 %1）。</translation>
+    </message>
+    <message>
+        <source>Enter an answer or cancel the request.</source>
+        <translation>回答を入力するか、リクエストをキャンセルしてください。</translation>
+    </message>
+    <message>
+        <source>One of the paths is unavailable. Choose the paths again.</source>
+        <translation>選択したパスの 1 つが利用できません。パスを選び直してください。</translation>
+    </message>
+    <message>
+        <source>Plugin Logs</source>
+        <translation>プラグインログ</translation>
+    </message>
+    <message>
+        <source>Plugin Version History…</source>
+        <translation>プラグインのバージョン履歴…</translation>
+    </message>
+    <message>
+        <source>Select XHTML in the current Code View tab.</source>
+        <translation>現在のコードビューのタブで XHTML を選択してください。</translation>
+    </message>
+    <message>
+        <source>Select a nonempty text range in Code View.</source>
+        <translation>コードビューでテキストを選択してください。</translation>
     </message>
 </context>
 <context>
@@ -20723,6 +20793,179 @@ EPUB %2 / 言語 [%3] / ページ進行方向 %4
         <source>Reset</source>
         <translation>リセット</translation>
     </message>
+    <message>
+        <source>Export image alt text as [图片：alt]</source>
+        <translation>画像の代替テキストを [图片：alt] 形式で出力</translation>
+    </message>
+    <message>
+        <source>Off by default. When enabled, each non-empty image alt is written as [图片：alt].</source>
+        <translation>既定では無効です。有効にすると、空でない画像の代替テキストを [图片：alt] 形式で書き出します。</translation>
+    </message>
+    <message>
+        <source>TXT export:</source>
+        <translation>TXT 出力:</translation>
+    </message>
+</context>
+<context>
+    <name>PluginDB</name>
+    <message>
+        <source>Plugin not found: %1</source>
+        <translation>プラグインが見つかりません：%1</translation>
+    </message>
+    <message>
+        <source>The installed plugin changed: %1</source>
+        <translation>インストール済みのプラグインが変更されました：%1</translation>
+    </message>
+</context>
+<context>
+    <name>PluginDeploymentDialog</name>
+    <message>
+        <source>%1 · %2 · %3</source>
+        <translation>%1 · %2 · %3</translation>
+    </message>
+    <message>
+        <source>Build Plugin ZIP</source>
+        <translation>プラグイン ZIP を作成</translation>
+    </message>
+    <message>
+        <source>Building and verifying the archive…</source>
+        <translation>アーカイブを作成して検証しています…</translation>
+    </message>
+    <message>
+        <source>Choose plugin source folder</source>
+        <translation>プラグインのソースフォルダーを選択</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>閉じる</translation>
+    </message>
+    <message>
+        <source>Current source digest %1</source>
+        <translation>現在のソースダイジェスト：%1</translation>
+    </message>
+    <message>
+        <source>Installed plugin</source>
+        <translation>インストール済みのプラグイン</translation>
+    </message>
+    <message>
+        <source>No installed plugins.</source>
+        <translation>インストール済みのプラグインはありません。</translation>
+    </message>
+    <message>
+        <source>No versions have been saved for this plugin.</source>
+        <translation>このプラグインには保存されたバージョンがありません。</translation>
+    </message>
+    <message>
+        <source>Plugin Version History</source>
+        <translation>プラグインのバージョン履歴</translation>
+    </message>
+    <message>
+        <source>Plugin ZIP (*.zip)</source>
+        <translation>プラグイン ZIP (*.zip)</translation>
+    </message>
+    <message>
+        <source>Prior plugin versions</source>
+        <translation>プラグインの以前のバージョン</translation>
+    </message>
+    <message>
+        <source>Restore selected version</source>
+        <translation>選択したバージョンを復元</translation>
+    </message>
+    <message>
+        <source>Restored %1. Run ID %2</source>
+        <translation>%1 を復元しました。実行 ID：%2</translation>
+    </message>
+    <message>
+        <source>Save Plugin ZIP</source>
+        <translation>プラグイン ZIP を保存</translation>
+    </message>
+    <message>
+        <source>Saved %1</source>
+        <translation>%1 を保存しました</translation>
+    </message>
+</context>
+<context>
+    <name>PluginLogsDialog</name>
+    <message>
+        <source> · error %1</source>
+        <translation> · エラー %1</translation>
+    </message>
+    <message>
+        <source>%1 RPC events and %2 recovery events omitted.
+</source>
+        <translation>RPC イベント %1 件と復旧イベント %2 件が省略されました。
+</translation>
+    </message>
+    <message>
+        <source>%1 output bytes omitted.
+</source>
+        <translation>出力の %1 バイトが省略されました。
+</translation>
+    </message>
+    <message>
+        <source>%1 · %2 ms · %3 response bytes</source>
+        <translation>%1 · %2 ms · 応答 %3 バイト</translation>
+    </message>
+    <message>
+        <source>Applied changes were rolled back.
+</source>
+        <translation>適用された変更をロールバックしました。
+</translation>
+    </message>
+    <message>
+        <source>Exit code: %1
+</source>
+        <translation>終了コード：%1
+</translation>
+    </message>
+    <message>
+        <source>Filter by plugin, runtime, source, status or run ID</source>
+        <translation>プラグイン、実行環境、実行元、状態、実行 ID で絞り込み</translation>
+    </message>
+    <message>
+        <source>Filter plugin runs</source>
+        <translation>プラグインの実行履歴を絞り込む</translation>
+    </message>
+    <message>
+        <source>Log directory: %1</source>
+        <translation>ログフォルダー：%1</translation>
+    </message>
+    <message>
+        <source>No matching plugin runs.</source>
+        <translation>条件に一致するプラグインの実行履歴はありません。</translation>
+    </message>
+    <message>
+        <source>Plugin Logs</source>
+        <translation>プラグインログ</translation>
+    </message>
+    <message>
+        <source>Plugin runs</source>
+        <translation>プラグインの実行履歴</translation>
+    </message>
+    <message>
+        <source>Plugin version %1
+</source>
+        <translation>プラグインのバージョン %1
+</translation>
+    </message>
+    <message>
+        <source>Rollback reported %1 errors.
+</source>
+        <translation>ロールバックで %1 件のエラーが発生しました。
+</translation>
+    </message>
+    <message>
+        <source>Run events</source>
+        <translation>実行イベント</translation>
+    </message>
+    <message>
+        <source>Showing the latest events. Earlier events are in the JSONL file.
+
+</source>
+        <translation>最新のイベントを表示しています。以前のイベントは JSONL ファイルにあります。
+
+</translation>
+    </message>
 </context>
 <context>
     <name>PluginRunner</name>
@@ -20769,7 +21012,7 @@ EPUB %2 / 言語 [%3] / ページ進行方向 %4
     <message>
         <location filename="../../Dialogs/PluginRunner.cpp" line="127"/>
         <source>Error: A plugin by that name does not exist</source>
-        <translation>エラー: そのような名前のプラグインはありません</translation>
+        <translation type="vanished">エラー: そのような名前のプラグインはありません</translation>
     </message>
     <message>
         <location filename="../../Dialogs/PluginRunner.cpp" line="161"/>
@@ -21046,6 +21289,14 @@ Are you Sure You Want to Continue?</source>
         <source>Live plugin timed out.</source>
         <translation>ライブプラグインがタイムアウトしました。</translation>
     </message>
+    <message>
+        <source>The development test was cancelled.</source>
+        <translation>開発テストがキャンセルされました。</translation>
+    </message>
+    <message>
+        <source>The plugin target closed.</source>
+        <translation>プラグインの対象の本が閉じられました。</translation>
+    </message>
 </context>
 <context>
     <name>PluginWidget</name>
@@ -21237,13 +21488,13 @@ Are you Sure You Want to Continue?</source>
         <location filename="../../Dialogs/PreferenceWidgets/PluginWidget.cpp" line="281"/>
         <location filename="../../Dialogs/PreferenceWidgets/PluginWidgetExt.cpp" line="92"/>
         <source>Error: Plugin Could Not be Unzipped.</source>
-        <translation>エラー: プラグインを解凍できませんでした。</translation>
+        <translation type="vanished">エラー: プラグインを解凍できませんでした。</translation>
     </message>
     <message>
         <location filename="../../Dialogs/PreferenceWidgets/PluginWidget.cpp" line="284"/>
         <location filename="../../Dialogs/PreferenceWidgets/PluginWidgetExt.cpp" line="95"/>
         <source>Error: Plugin not a valid Sigil plugin.</source>
-        <translation>エラー: プラグインは、有効なSigilプラグインではありません。</translation>
+        <translation type="vanished">エラー: プラグインは、有効なSigilプラグインではありません。</translation>
     </message>
     <message>
         <location filename="../../Dialogs/PreferenceWidgets/PluginWidget.cpp" line="323"/>
@@ -21279,6 +21530,10 @@ Are you Sure You Want to Continue?</source>
         <location filename="../../Dialogs/PreferenceWidgets/PluginWidgetExt.cpp" line="15"/>
         <source>Are you sure to remove these selected plugins?</source>
         <translation>選択したプラグインを削除しますか?</translation>
+    </message>
+    <message>
+        <source>Could not remove these plugins: %1</source>
+        <translation>次のプラグインを削除できませんでした：%1</translation>
     </message>
 </context>
 <context>
@@ -27810,6 +28065,54 @@ Continue using the requested filename?</source>
     <message>
         <source>Translating</source>
         <translation>翻訳中</translation>
+    </message>
+    <message>
+        <source>%1 of %2 samples added.</source>
+        <translation>%2 件のうち %1 件のサンプルを追加しました。</translation>
+    </message>
+    <message>
+        <source>Add current selection</source>
+        <translation>現在の選択範囲を追加</translation>
+    </message>
+    <message>
+        <source>Cancel request</source>
+        <translation>リクエストをキャンセル</translation>
+    </message>
+    <message>
+        <source>Choose local paths</source>
+        <translation>ローカルパスを選択</translation>
+    </message>
+    <message>
+        <source>Choose paths…</source>
+        <translation>パスを選択…</translation>
+    </message>
+    <message>
+        <source>Confirm</source>
+        <translation>確認</translation>
+    </message>
+    <message>
+        <source>Remove sample</source>
+        <translation>サンプルを削除</translation>
+    </message>
+    <message>
+        <source>Sample label (optional)</source>
+        <translation>サンプルのラベル（任意）</translation>
+    </message>
+    <message>
+        <source>Select files or resource groups in Book Browser, then confirm.</source>
+        <translation>ブックブラウザーでファイルやリソースグループを選択し、確認してください。</translation>
+    </message>
+    <message>
+        <source>Select text in Code View and add %1–%2 samples.</source>
+        <translation>コードビューでテキストを選択し、%1～%2 件のサンプルを追加してください。</translation>
+    </message>
+    <message>
+        <source>The chosen local paths will be included in the tool result.</source>
+        <translation>選択したローカルパスはツールの結果に含まれます。</translation>
+    </message>
+    <message>
+        <source>Waiting for your input</source>
+        <translation>入力待ち</translation>
     </message>
 </context>
 <context>

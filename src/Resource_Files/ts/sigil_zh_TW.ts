@@ -1847,6 +1847,10 @@ if a sans-serif font-family specified in your CSS</source>
         <source>Convert a vertical-rl (tategaki) EPUB to horizontal-tb with a checkpoint before batch changes.</source>
         <translation>將直排（vertical-rl/縦組）EPUB 轉換為橫排（horizontal-tb），批量修改前建立檢查點。</translation>
     </message>
+    <message>
+        <source>Rebase all OPF Manifest IDs on current file names.</source>
+        <translation>重設所有 OPF 資訊清單 ID，使其與目前的檔名一致。</translation>
+    </message>
 </context>
 <context>
     <name>Book</name>
@@ -2370,6 +2374,14 @@ A file with this name already exists in the book.</source>
 書中已存在同名檔案。</translation>
     </message>
     <message><source>Overwrite of image "%1" failed.</source><translation>覆寫影像「%1」失敗。</translation></message>
+    <message>
+        <source>The resource file &quot;%1&quot; already exists in the book.
+
+OK to replace?</source>
+        <translation>書中已存在資源檔案「%1」。
+
+要取代嗎？</translation>
+    </message>
 </context>
 <context>
     <name>CPCompare</name>
@@ -10719,6 +10731,12 @@ Do you want to save your changes?</source>
         <source>Mazandarani</source>
         <translation>馬贊德蘭語</translation>
     </message>
+    <message>
+        <source>Unable to read extra_languages.xml.&#32;
+Line: %1 Column %2 - %3)</source>
+        <translation>無法讀取 extra_languages.xml。
+第 %1 行，第 %2 欄：%3</translation>
+    </message>
 </context>
 <context>
     <name>LanguageWidget</name>
@@ -15079,7 +15097,7 @@ This action cannot be reversed.</source>
     <message>
         <location filename="../../MainUI/MainWindow.cpp" line="1674"/>
         <source>Plugin not found: %1</source>
-        <translation>未找到外掛：%1</translation>
+        <translation type="vanished">未找到外掛：%1</translation>
     </message>
     <message>
         <location filename="../../MainUI/MainWindow.cpp" line="1711"/>
@@ -16037,6 +16055,58 @@ EPUB %2 / 語言 [%3] / 閱讀方向 %4
     <message>
         <source>TXT exported to %1.</source>
         <translation>TXT 已匯出至 %1。</translation>
+    </message>
+    <message>
+        <source>A sampled range changed. Remove that sample and select it again.</source>
+        <translation>一個樣本的文字範圍已變更。請移除該樣本並重新選取。</translation>
+    </message>
+    <message>
+        <source>A sampled resource changed. Remove that sample and select it again.</source>
+        <translation>一個樣本的資源已變更。請移除該樣本並重新選取。</translation>
+    </message>
+    <message>
+        <source>Add the requested number of samples.</source>
+        <translation>請新增所需數量的樣本。</translation>
+    </message>
+    <message>
+        <source>Build Plugin ZIP…</source>
+        <translation>建置外掛 ZIP…</translation>
+    </message>
+    <message>
+        <source>Choose %1–%2 resources in Book Browser. The current selection contains %3.</source>
+        <translation>請在書籍瀏覽器中選取 %1–%2 個資源。目前已選取 %3 個。</translation>
+    </message>
+    <message>
+        <source>Choose a path or select up to 16 input files.</source>
+        <translation>選擇一個路徑或最多 16 個輸入檔案。</translation>
+    </message>
+    <message>
+        <source>Choose a smaller sample (up to %1 UTF-16 units).</source>
+        <translation>請選取較小的樣本（最多 %1 個 UTF-16 程式碼單元）。</translation>
+    </message>
+    <message>
+        <source>Enter an answer or cancel the request.</source>
+        <translation>請輸入回答，或取消請求。</translation>
+    </message>
+    <message>
+        <source>One of the paths is unavailable. Choose the paths again.</source>
+        <translation>其中一個路徑無法使用。請重新選取路徑。</translation>
+    </message>
+    <message>
+        <source>Plugin Logs</source>
+        <translation>外掛記錄</translation>
+    </message>
+    <message>
+        <source>Plugin Version History…</source>
+        <translation>外掛版本記錄…</translation>
+    </message>
+    <message>
+        <source>Select XHTML in the current Code View tab.</source>
+        <translation>請在目前的「程式碼檢視」分頁中選取 XHTML。</translation>
+    </message>
+    <message>
+        <source>Select a nonempty text range in Code View.</source>
+        <translation>請在程式碼檢視中選取非空白文字範圍。</translation>
     </message>
 </context>
 <context>
@@ -20719,6 +20789,179 @@ EPUB %2 / 語言 [%3] / 閱讀方向 %4
         <source>Reset</source>
         <translation>重置</translation>
     </message>
+    <message>
+        <source>Export image alt text as [图片：alt]</source>
+        <translation>匯出圖片替代文字，格式為 [图片：alt]</translation>
+    </message>
+    <message>
+        <source>Off by default. When enabled, each non-empty image alt is written as [图片：alt].</source>
+        <translation>預設關閉。啟用後，非空的圖片替代文字會以 [图片：alt] 格式寫入。</translation>
+    </message>
+    <message>
+        <source>TXT export:</source>
+        <translation>TXT 匯出：</translation>
+    </message>
+</context>
+<context>
+    <name>PluginDB</name>
+    <message>
+        <source>Plugin not found: %1</source>
+        <translation>找不到外掛：%1</translation>
+    </message>
+    <message>
+        <source>The installed plugin changed: %1</source>
+        <translation>已安裝的外掛已變更：%1</translation>
+    </message>
+</context>
+<context>
+    <name>PluginDeploymentDialog</name>
+    <message>
+        <source>%1 · %2 · %3</source>
+        <translation>%1 · %2 · %3</translation>
+    </message>
+    <message>
+        <source>Build Plugin ZIP</source>
+        <translation>建置外掛 ZIP</translation>
+    </message>
+    <message>
+        <source>Building and verifying the archive…</source>
+        <translation>正在建置並驗證壓縮檔…</translation>
+    </message>
+    <message>
+        <source>Choose plugin source folder</source>
+        <translation>選擇外掛來源資料夾</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>關閉</translation>
+    </message>
+    <message>
+        <source>Current source digest %1</source>
+        <translation>目前的來源檔案摘要：%1</translation>
+    </message>
+    <message>
+        <source>Installed plugin</source>
+        <translation>已安裝的外掛</translation>
+    </message>
+    <message>
+        <source>No installed plugins.</source>
+        <translation>沒有已安裝的外掛。</translation>
+    </message>
+    <message>
+        <source>No versions have been saved for this plugin.</source>
+        <translation>此外掛沒有已儲存的版本。</translation>
+    </message>
+    <message>
+        <source>Plugin Version History</source>
+        <translation>外掛版本記錄</translation>
+    </message>
+    <message>
+        <source>Plugin ZIP (*.zip)</source>
+        <translation>外掛 ZIP (*.zip)</translation>
+    </message>
+    <message>
+        <source>Prior plugin versions</source>
+        <translation>外掛的舊版</translation>
+    </message>
+    <message>
+        <source>Restore selected version</source>
+        <translation>還原所選版本</translation>
+    </message>
+    <message>
+        <source>Restored %1. Run ID %2</source>
+        <translation>已還原 %1。執行 ID：%2</translation>
+    </message>
+    <message>
+        <source>Save Plugin ZIP</source>
+        <translation>儲存外掛 ZIP</translation>
+    </message>
+    <message>
+        <source>Saved %1</source>
+        <translation>已儲存 %1</translation>
+    </message>
+</context>
+<context>
+    <name>PluginLogsDialog</name>
+    <message>
+        <source> · error %1</source>
+        <translation> · 錯誤 %1</translation>
+    </message>
+    <message>
+        <source>%1 RPC events and %2 recovery events omitted.
+</source>
+        <translation>已省略 %1 個 RPC 事件及 %2 個復原事件。
+</translation>
+    </message>
+    <message>
+        <source>%1 output bytes omitted.
+</source>
+        <translation>已省略 %1 位元組的輸出。
+</translation>
+    </message>
+    <message>
+        <source>%1 · %2 ms · %3 response bytes</source>
+        <translation>%1 · %2 毫秒 · 回應 %3 位元組</translation>
+    </message>
+    <message>
+        <source>Applied changes were rolled back.
+</source>
+        <translation>已回復套用的變更。
+</translation>
+    </message>
+    <message>
+        <source>Exit code: %1
+</source>
+        <translation>結束代碼：%1
+</translation>
+    </message>
+    <message>
+        <source>Filter by plugin, runtime, source, status or run ID</source>
+        <translation>依外掛、執行環境、來源、狀態或執行 ID 篩選</translation>
+    </message>
+    <message>
+        <source>Filter plugin runs</source>
+        <translation>篩選外掛執行記錄</translation>
+    </message>
+    <message>
+        <source>Log directory: %1</source>
+        <translation>記錄目錄：%1</translation>
+    </message>
+    <message>
+        <source>No matching plugin runs.</source>
+        <translation>沒有符合條件的外掛執行記錄。</translation>
+    </message>
+    <message>
+        <source>Plugin Logs</source>
+        <translation>外掛記錄</translation>
+    </message>
+    <message>
+        <source>Plugin runs</source>
+        <translation>外掛執行記錄</translation>
+    </message>
+    <message>
+        <source>Plugin version %1
+</source>
+        <translation>外掛版本 %1
+</translation>
+    </message>
+    <message>
+        <source>Rollback reported %1 errors.
+</source>
+        <translation>回復時發生 %1 個錯誤。
+</translation>
+    </message>
+    <message>
+        <source>Run events</source>
+        <translation>執行事件</translation>
+    </message>
+    <message>
+        <source>Showing the latest events. Earlier events are in the JSONL file.
+
+</source>
+        <translation>目前顯示最新事件。較早的事件存於 JSONL 檔案中。
+
+</translation>
+    </message>
 </context>
 <context>
     <name>PluginRunner</name>
@@ -20765,7 +21008,7 @@ EPUB %2 / 語言 [%3] / 閱讀方向 %4
     <message>
         <location filename="../../Dialogs/PluginRunner.cpp" line="127"/>
         <source>Error: A plugin by that name does not exist</source>
-        <translation>錯誤：該名稱的外掛不存在</translation>
+        <translation type="vanished">錯誤：該名稱的外掛不存在</translation>
     </message>
     <message>
         <location filename="../../Dialogs/PluginRunner.cpp" line="161"/>
@@ -21042,6 +21285,14 @@ Are you Sure You Want to Continue?</source>
         <source>Live plugin timed out.</source>
         <translation>即時外掛已超時。</translation>
     </message>
+    <message>
+        <source>The development test was cancelled.</source>
+        <translation>開發測試已取消。</translation>
+    </message>
+    <message>
+        <source>The plugin target closed.</source>
+        <translation>外掛的目標書籍已關閉。</translation>
+    </message>
 </context>
 <context>
     <name>PluginWidget</name>
@@ -21232,13 +21483,13 @@ Are you Sure You Want to Continue?</source>
         <location filename="../../Dialogs/PreferenceWidgets/PluginWidget.cpp" line="281"/>
         <location filename="../../Dialogs/PreferenceWidgets/PluginWidgetExt.cpp" line="92"/>
         <source>Error: Plugin Could Not be Unzipped.</source>
-        <translation>錯誤：無法解壓縮外掛。</translation>
+        <translation type="vanished">錯誤：無法解壓縮外掛。</translation>
     </message>
     <message>
         <location filename="../../Dialogs/PreferenceWidgets/PluginWidget.cpp" line="284"/>
         <location filename="../../Dialogs/PreferenceWidgets/PluginWidgetExt.cpp" line="95"/>
         <source>Error: Plugin not a valid Sigil plugin.</source>
-        <translation>錯誤：外掛不是有效的 Sigil 外掛。</translation>
+        <translation type="vanished">錯誤：外掛不是有效的 Sigil 外掛。</translation>
     </message>
     <message>
         <location filename="../../Dialogs/PreferenceWidgets/PluginWidget.cpp" line="323"/>
@@ -21274,6 +21525,10 @@ Are you Sure You Want to Continue?</source>
         <location filename="../../Dialogs/PreferenceWidgets/PluginWidgetExt.cpp" line="15"/>
         <source>Are you sure to remove these selected plugins?</source>
         <translation>確定要移除這些選中的外掛嗎？</translation>
+    </message>
+    <message>
+        <source>Could not remove these plugins: %1</source>
+        <translation>無法移除這些外掛：%1</translation>
     </message>
 </context>
 <context>
@@ -27795,6 +28050,54 @@ Continue using the requested filename?</source>
     <message>
         <source>Translating</source>
         <translation>翻譯中</translation>
+    </message>
+    <message>
+        <source>%1 of %2 samples added.</source>
+        <translation>已新增 %2 個樣本中的 %1 個。</translation>
+    </message>
+    <message>
+        <source>Add current selection</source>
+        <translation>新增目前選取的內容</translation>
+    </message>
+    <message>
+        <source>Cancel request</source>
+        <translation>取消請求</translation>
+    </message>
+    <message>
+        <source>Choose local paths</source>
+        <translation>選取本機路徑</translation>
+    </message>
+    <message>
+        <source>Choose paths…</source>
+        <translation>選取路徑…</translation>
+    </message>
+    <message>
+        <source>Confirm</source>
+        <translation>確認</translation>
+    </message>
+    <message>
+        <source>Remove sample</source>
+        <translation>移除樣本</translation>
+    </message>
+    <message>
+        <source>Sample label (optional)</source>
+        <translation>樣本標籤（選填）</translation>
+    </message>
+    <message>
+        <source>Select files or resource groups in Book Browser, then confirm.</source>
+        <translation>在書籍瀏覽器中選取檔案或資源群組，然後確認。</translation>
+    </message>
+    <message>
+        <source>Select text in Code View and add %1–%2 samples.</source>
+        <translation>在程式碼檢視中選取文字，新增 %1–%2 個樣本。</translation>
+    </message>
+    <message>
+        <source>The chosen local paths will be included in the tool result.</source>
+        <translation>選取的本機路徑將包含在工具結果中。</translation>
+    </message>
+    <message>
+        <source>Waiting for your input</source>
+        <translation>等待輸入</translation>
     </message>
 </context>
 <context>
