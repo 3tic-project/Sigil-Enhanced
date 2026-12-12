@@ -1011,6 +1011,14 @@ void CodeViewEditor::UpdateDisplay()
 {
     SettingsStore settings;
     m_highlightOpenCloseTags = settings.highlightOpenCloseTags();
+    // Inactive tabs may miss the settings signal. Refresh their cached
+    // spelling preference when they become current again.
+    if (m_isLoadFinished && m_checkSpelling) {
+        auto *highlighter = qobject_cast<XHTMLHighlighter2 *>(m_Highlighter);
+        if (highlighter && highlighter->SpellCheckEnabled() != settings.spellCheck()) {
+            RehighlightDocument();
+        }
+    }
     float stored_factor = settings.zoomText();
 
     if (stored_factor != m_CurrentZoomFactor) {
@@ -2945,7 +2953,7 @@ void CodeViewEditor::HighlightWord(const QString &word, int pos)
 
 void CodeViewEditor::RefreshSpellingHighlighting()
 {
-    if (hasFocus()) {
+    if (isVisible()) {
         RehighlightDocument();
     }
 }

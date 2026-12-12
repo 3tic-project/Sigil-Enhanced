@@ -63,16 +63,25 @@ static const int State_CSS            = 18;
 static const int State_CSSComment     = 19;
 
 
-static const QString CSS_BEGIN              = "<\\s*style[^>]*>";
-static const QRegularExpression RXCSSBegin(CSS_BEGIN);
+// Match <\s*style[^>]*> only at the current '<'. Searching the rest of
+// the line at every tag makes long, densely marked-up paragraphs quadratic.
+static bool StartsStyleTag(QStringView text)
+{
+    text = text.sliced(1);
+    while (!text.isEmpty()) {
+        const QChar ch = text.front();
+        if (ch != ' ' && (ch < '\t' || ch > '\r')) break;
+        text = text.sliced(1);
+    }
+    return text.startsWith(QL1SV("style")) && text.contains('>');
+}
 
-// Special Spaces
-// "[\\x{00A0}\\x{2000}-\\x{200A}\\x{202F}\\x{3000}]+";
-static const QList<QChar> SPECIAL_SPACES  = QList<QChar>() <<  QChar(160) << QChar(8192) << QChar(8193) << 
-                                                               QChar(8194) << QChar(8195) << QChar(8196) << 
-                                                               QChar(8197) << QChar(8198) << QChar(8199) << 
-                                                               QChar(8200) << QChar(8201) << QChar(8202) << 
-                                                               QChar(8239) << QChar(12288);
+static bool IsSpecialSpace(QChar ch)
+{
+    const auto code = ch.unicode();
+    return code == 0x00a0 || (code >= 0x2000 && code <= 0x200a)
+        || code == 0x202f || code == 0x3000;
+}
 
 static const QString WHITESPACE = " \f\t\r\n";
 
@@ -88,46 +97,23 @@ XHTMLHighlighter2::XHTMLHighlighter2(bool checkSpelling, QObject *parent)
 
 void XHTMLHighlighter2::SetRules()
 {
-    m_Rules.clear();
-
     SettingsStore settings;
-    if (Utility::IsDarkMode()) {
-        m_codeViewAppearance = settings.codeViewDarkAppearance();
-    } else {
-        m_codeViewAppearance = settings.codeViewAppearance();
-    }
+    m_spellCheckEnabled = m_checkSpelling && settings.spellCheck();
+    const auto appearance = Utility::IsDarkMode()
+        ? settings.codeViewDarkAppearance() : settings.codeViewAppearance();
 
-    QTextCharFormat html_format;
-    QTextCharFormat doctype_format;
-    QTextCharFormat html_comment_format;
-    QTextCharFormat css_format;
-    QTextCharFormat css_comment_format;
-    QTextCharFormat attribute_name_format;
-    QTextCharFormat attribute_value_format;
-    QTextCharFormat entity_format;
-    QTextCharFormat special_space_format;
-
-    doctype_format        .setForeground(m_codeViewAppearance.xhtml_doctype_color);
-    html_format           .setForeground(m_codeViewAppearance.xhtml_html_color);
-    html_comment_format   .setForeground(m_codeViewAppearance.xhtml_html_comment_color);
-    css_format            .setForeground(m_codeViewAppearance.xhtml_css_color);
-    css_comment_format    .setForeground(m_codeViewAppearance.xhtml_css_comment_color);
-    attribute_name_format .setForeground(m_codeViewAppearance.xhtml_attribute_name_color);
-    attribute_value_format.setForeground(m_codeViewAppearance.xhtml_attribute_value_color);
-    entity_format         .setForeground(m_codeViewAppearance.xhtml_entity_color);
-    special_space_format  .setUnderlineColor(m_codeViewAppearance.xhtml_entity_color);
-    special_space_format  .setUnderlineStyle(QTextCharFormat::DashUnderline);
-
-    m_Rules["doctype"] = doctype_format;
-    m_Rules["tagname"] = html_format;
-    m_Rules["comment"] = html_comment_format;
-    m_Rules["css"] = css_format;
-    m_Rules["css_comment"] = css_comment_format;
-    m_Rules["attname"] = attribute_name_format;
-    m_Rules["attvalue"] = attribute_value_format;
-    m_Rules["entity"] = entity_format;
-    m_Rules["spspace"] = special_space_format;    
-
+    m_doctype.setForeground(appearance.xhtml_doctype_color);
+    m_tagName.setForeground(appearance.xhtml_html_color);
+    m_comment.setForeground(appearance.xhtml_html_comment_color);
+    m_css.setForeground(appearance.xhtml_css_color);
+    m_cssComment.setForeground(appearance.xhtml_css_comment_color);
+    m_attributeName.setForeground(appearance.xhtml_attribute_name_color);
+    m_attributeValue.setForeground(appearance.xhtml_attribute_value_color);
+    m_entity.setForeground(appearance.xhtml_entity_color);
+    m_specialSpace.setUnderlineColor(appearance.xhtml_entity_color);
+    m_specialSpace.setUnderlineStyle(QTextCharFormat::DashUnderline);
+    m_spelling.setUnderlineColor(appearance.spelling_underline_color);
+    m_spelling.setUnderlineStyle(QTextCharFormat::WaveUnderline);
 }
 
 // Overrides the function from QSyntaxHighlighter;
@@ -145,9 +131,7 @@ void XHTMLHighlighter2::highlightBlock(const QString &text)
     QChar ch;
 
     // Run spell check over the text if needed first.
-    SettingsStore settings;
-    bool enableSpellCheck = settings.spellCheck();
-    if (enableSpellCheck && m_checkSpelling) {
+    if (m_spellCheckEnabled) {
         CheckSpelling(text);
     }
 
@@ -169,7 +153,7 @@ void XHTMLHighlighter2::highlightBlock(const QString &text)
                         break;
                     } else pos++;
                 } 
-                setFormat(start, pos-start, m_Rules["comment"]);
+                setFormat(start, pos-start, m_comment);
                 break;
             }
 
@@ -184,7 +168,7 @@ void XHTMLHighlighter2::highlightBlock(const QString &text)
                         break;
                     }
                 }
-                setFormat(start, pos - start, m_Rules["doctype"]);
+                setFormat(start, pos - start, m_doctype);
                 break;
                 
             }
@@ -233,7 +217,7 @@ void XHTMLHighlighter2::highlightBlock(const QString &text)
                         break;
                     }
                 }
-                setFormat(start, pos - start, m_Rules["tagname"]);
+                setFormat(start, pos - start, m_tagName);
                 break;
             }
             
@@ -250,7 +234,7 @@ void XHTMLHighlighter2::highlightBlock(const QString &text)
                     if (ch == '>') {
                         if (state == State_CSSInsideTag) nstate = State_CSS;
                         if (state == State_InsideTag) nstate = State_Text;
-                        setFormat(pos-1, 1, m_Rules["tagname"]);
+                        setFormat(pos-1, 1, m_tagName);
                         break;
                     }
                     if (!WHITESPACE.contains(ch)) {
@@ -287,7 +271,7 @@ void XHTMLHighlighter2::highlightBlock(const QString &text)
                         break;
                     }
                 }
-                setFormat(start, pos - start, m_Rules["attname"]);
+                setFormat(start, pos - start, m_attributeName);
                 break;
             }
 
@@ -304,14 +288,14 @@ void XHTMLHighlighter2::highlightBlock(const QString &text)
                     if (ch == '\'') {
                         if (state == State_CSSAttValue) nstate = State_CSSSingleQuote;
                         if (state == State_AttValue) nstate = State_SingleQuote;
-                        setFormat(pos - 1, 1, m_Rules["attvalue"]);
+                        setFormat(pos - 1, 1, m_attributeValue);
                         break;
                     }   
                     // handle opening double quote
                     if (ch == '"') {
                         if (state == State_CSSAttValue) nstate = State_CSSDoubleQuote;
                         if (state == State_AttValue) nstate = State_DoubleQuote;
-                        setFormat(pos - 1, 1, m_Rules["attvalue"]);
+                        setFormat(pos - 1, 1, m_attributeValue);
                         break;
                     }
                     if (ch != ' ') {
@@ -334,7 +318,7 @@ void XHTMLHighlighter2::highlightBlock(const QString &text)
                     }
                     if (state == State_CSSAttValue) nstate = State_CSSInsideTag;
                     if (state == State_AttValue) nstate = State_InsideTag;
-                    setFormat(start, pos - start, m_Rules["attvalue"]);
+                    setFormat(start, pos - start, m_attributeValue);
                 }
                 break;
             }
@@ -353,7 +337,7 @@ void XHTMLHighlighter2::highlightBlock(const QString &text)
                 }
                 if (state == State_CSSSingleQuote) nstate = State_CSSInsideTag;
                 if (state == State_SingleQuote) nstate = State_InsideTag;
-                setFormat(start, pos - start, m_Rules["attvalue"]);
+                setFormat(start, pos - start, m_attributeValue);
                 break;
             }
 
@@ -371,7 +355,7 @@ void XHTMLHighlighter2::highlightBlock(const QString &text)
                 }
                 if (state == State_CSSDoubleQuote) nstate = State_CSSInsideTag;
                 if (state == State_DoubleQuote) nstate = State_InsideTag;
-                setFormat(start, pos - start, m_Rules["attvalue"]);
+                setFormat(start, pos - start, m_attributeValue);
                 break;
             }
 
@@ -392,7 +376,7 @@ void XHTMLHighlighter2::highlightBlock(const QString &text)
                     }
                     pos++;
                 } 
-                setFormat(start, pos-start, m_Rules["css"]);
+                setFormat(start, pos-start, m_css);
                 break;
             }
 
@@ -407,7 +391,7 @@ void XHTMLHighlighter2::highlightBlock(const QString &text)
                         break;
                     } else pos++;
                 } 
-                setFormat(start, pos-start, m_Rules["css_comment"]);
+                setFormat(start, pos-start, m_cssComment);
                 break;
             }
 
@@ -427,7 +411,7 @@ void XHTMLHighlighter2::highlightBlock(const QString &text)
                             DBG qDebug() << " found a doctype";
                             nstate = State_DOCTYPE;
                         }
-                        else if (text.indexOf(RXCSSBegin, pos) == pos) {
+                        else if (StartsStyleTag(QStringView(text).sliced(pos))) {
                             DBG qDebug() << " found a style";
                             nstate = State_CSSTagStart;
                         } else {
@@ -440,9 +424,9 @@ void XHTMLHighlighter2::highlightBlock(const QString &text)
                         while (pos < n && text[pos] != ';') {
                             pos++;
                         }
-                        setFormat(start, pos - start, m_Rules["entity"]);
-                    } else if (SPECIAL_SPACES.contains(ch)) {
-                        setFormat(pos, 1, m_Rules["spspace"]);
+                        setFormat(start, pos - start, m_entity);
+                    } else if (IsSpecialSpace(ch)) {
+                        setFormat(pos, 1, m_specialSpace);
                         pos ++;
                     } else {
                         pos++;
@@ -461,25 +445,16 @@ void XHTMLHighlighter2::highlightBlock(const QString &text)
 void XHTMLHighlighter2::do_rehighlight()
 {
     SetRules();
-    // bool do_spelling = m_checkSpelling;
-    // m_checkSpelling = false;
     QApplication::setOverrideCursor(Qt::WaitCursor);
     rehighlight();
     QApplication::restoreOverrideCursor();
-    // m_checkSpelling = do_spelling;
 }
 
 
 void XHTMLHighlighter2::CheckSpelling(const QString &text)
 {
-    QTextCharFormat format;
-    format.setUnderlineColor(m_codeViewAppearance.spelling_underline_color);
-    // QTextCharFormat::SpellCheckUnderline has issues with Qt 5. It only displays
-    // at some zoom levels and often doesn't display at all. So we're using wave
-    // underline since it's good enough for most people.
-    format.setUnderlineStyle(QTextCharFormat::WaveUnderline);
-    QList<HTMLSpellCheck::MisspelledWord> misspelled_words = HTMLSpellCheck::GetMisspelledWords(text);
-    foreach(HTMLSpellCheck::MisspelledWord misspelled_word, misspelled_words) {
-        setFormat(misspelled_word.offset, misspelled_word.length, format);
+    const auto misspelled_words = HTMLSpellCheck::GetMisspelledWords(text);
+    for (const auto &word : misspelled_words) {
+        setFormat(word.offset, word.length, m_spelling);
     }
 }

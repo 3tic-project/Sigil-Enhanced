@@ -7,7 +7,9 @@
 #include <QMouseEvent>
 #include <QPlainTextDocumentLayout>
 #include <QTabWidget>
+#include <QTextBlock>
 #include <QTextCursor>
+#include <QTextLayout>
 #include <QTimer>
 #include <QWebEngineUrlScheme>
 
@@ -16,6 +18,8 @@
 #include "Dialogs/PreferenceWidgets/ModifiedVerPrefsWidget.h"
 #include "MainUI/MainApplication.h"
 #include "Misc/SettingsStore.h"
+#include "Misc/Utility.h"
+#include "Misc/XHTMLHighlighter2.h"
 #include "ViewEditors/CodeViewEditor.h"
 #include "Widgets/TextDocument.h"
 
@@ -113,6 +117,55 @@ static void Load(TestCodeViewEditor &editor, const QString &source, bool is_xhtm
     editor.document()->setModified(false);
     editor.document()->clearUndoRedoStacks();
     MainApplication::processEvents();
+}
+
+static void TestXhtmlHighlighting()
+{
+    SettingsStore settings;
+    settings.setSpellCheck(false);
+    TestTextDocument document;
+    XHTMLHighlighter2 highlighter(true);
+    highlighter.setDocument(&document);
+    const QString source = QStringLiteral("<span>字</span>").repeated(1000)
+        + QStringLiteral("<style type='text/css'>p { color:red; } /* comment\n"
+                         "continued */ a { color:blue; }</style><p id=\"x\">&amp;"
+                         "\u00a0\u2000\u200a\u202f\u3000\u200b</p>");
+    document.setPlainText(source);
+    highlighter.rehighlight();
+    const auto appearance = Utility::IsDarkMode()
+        ? settings.codeViewDarkAppearance() : settings.codeViewAppearance();
+    auto formatAt = [&](const QString &needle) {
+        const int pos = source.indexOf(needle);
+        Require(pos >= 0, "Missing highlighting fixture text");
+        const auto block = document.findBlock(pos);
+        const int offset = pos - block.position();
+        for (const auto &range : block.layout()->formats()) {
+            if (range.start <= offset && offset < range.start + range.length) return range.format;
+        }
+        return QTextCharFormat();
+    };
+    Require(formatAt("span").foreground().color() == appearance.xhtml_html_color
+                && formatAt("字").isEmpty(), "Ordinary markup entered CSS state");
+    Require(formatAt("color:red").foreground().color() == appearance.xhtml_css_color
+                && formatAt("continued").foreground().color() == appearance.xhtml_css_comment_color
+                && formatAt("color:blue").foreground().color() == appearance.xhtml_css_color,
+            "Embedded CSS or its multiline comment lost formatting");
+    Require(formatAt("id=").foreground().color() == appearance.xhtml_attribute_name_color
+                && formatAt("\"x\"").foreground().color() == appearance.xhtml_attribute_value_color
+                && formatAt("&amp;").foreground().color() == appearance.xhtml_entity_color,
+            "Markup following CSS has incorrect formatting");
+    for (const auto ch : QStringLiteral("\u00a0\u2000\u200a\u202f\u3000")) {
+        Require(formatAt(QString(ch)).underlineStyle() == QTextCharFormat::DashUnderline,
+                "Special space lost its underline");
+    }
+    Require(formatAt(QStringLiteral("\u200b")).isEmpty(), "Zero-width space was misclassified");
+    Require(!highlighter.SpellCheckEnabled(), "Spelling was enabled against preferences");
+    settings.setSpellCheck(true);
+    highlighter.SetRules();
+    Require(highlighter.SpellCheckEnabled(), "Rule refresh retained stale spelling preferences");
+    settings.setSpellCheck(false);
+    highlighter.do_rehighlight();
+    Require(!highlighter.SpellCheckEnabled(), "Rehighlight did not disable spelling");
 }
 
 static void TestCaretPathsAndTagHighlighting()
@@ -449,6 +502,7 @@ int main(int argc, char **argv)
         TestTagModifiersAndEditorConsistency();
         TestSelectedTextDrag();
         TestCaretPathsAndTagHighlighting();
+        TestXhtmlHighlighting();
     } catch (const std::exception &error) {
         qCritical("%s", error.what());
         return 1;

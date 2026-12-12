@@ -348,12 +348,11 @@ void FlowTab::LeaveEditor(QWidget *editor)
 
 void FlowTab::LoadSettings()
 {
-    UpdateDisplay();
-
     // SettingsChanged can fire for wanting the spelling highlighting to be refreshed on the tab.
     if (m_wCodeView) {
         m_wCodeView->RefreshSpellingHighlighting();
     }
+    UpdateDisplay();
 }
 
 void FlowTab::UpdateDisplay()

@@ -25,9 +25,7 @@
 #define XHTMLHIGHLIGHTER2_H
 
 #include <QtGui/QSyntaxHighlighter>
-#include <QRegularExpression>
-
-#include "Misc/SettingsStore.h"
+#include <QTextCharFormat>
 
 class QTextDocument;
 
@@ -43,29 +41,33 @@ public:
     void do_rehighlight();
 
     void SetRules();
+    bool SpellCheckEnabled() const { return m_spellCheckEnabled; }
 
 protected:
 
     // Overrides the function from QSyntaxHighlighter;
     // gets called by QTextEditor whenever
     // a block (line of text) needs to be repainted
-    void highlightBlock(const QString &text);
+    void highlightBlock(const QString &text) override;
 
 private:
 
     void CheckSpelling(const QString &text);
 
 
-    ///////////////////////////////
-    // PRIVATE MEMBER VARIABLES
-    ///////////////////////////////
+    const bool m_checkSpelling;
+    bool m_spellCheckEnabled = false;
 
-    QHash<QString, QTextCharFormat> m_Rules;
-
-    // Determine if spell check should be used on the document.
-    bool m_checkSpelling;
-
-    SettingsStore::CodeViewAppearance m_codeViewAppearance;
+    QTextCharFormat m_doctype;
+    QTextCharFormat m_tagName;
+    QTextCharFormat m_comment;
+    QTextCharFormat m_css;
+    QTextCharFormat m_cssComment;
+    QTextCharFormat m_attributeName;
+    QTextCharFormat m_attributeValue;
+    QTextCharFormat m_entity;
+    QTextCharFormat m_specialSpace;
+    QTextCharFormat m_spelling;
 };
 
 #endif // XHTMLHIGHLIGHTER2_H
