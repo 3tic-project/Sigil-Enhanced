@@ -809,3 +809,21 @@ Agent 用当前连接发起一次无工具摘要请求，计入步骤和用量�
 
 同一轮连续两次以相同参数调用同一工具并得到相同错误码时，模型会收到纠偏提示。
 第三次连续失败时结束本轮，清理剩余调用和未提交事务，保留已提交的变更与错误记录。
+
+### 本地回归
+
+在启用测试的 macOS Debug 构建中，可用以下命令复跑 Agent、翻译、插件、预览滚动和本地化检查。
+窗口集成测试使用合成书籍和隔离配置。真实模型调用另见[翻译自主执行验收](TranslationLiveAgentAcceptance.md)。
+
+```sh
+cmake --build cmake-build-debug -j 6
+ctest --test-dir cmake-build-debug -j 4 --output-on-failure \
+  -R '^(agent_|translation_|plugin_|preview_scroll_integration|live_plugin_|python_live_sdk|.*_translation_coverage|legacy_plugin_api_surface|preview_devtools_dock_contract|legacy_plugin_binary_epub[23]_integration)'
+```
+
+- `agent_prefix_cache` 检查工具按需加载、追问切换、摘要失败回退、错误熔断和截断回复。
+- `agent_book_tools` 检查批量读取和补丁冲突时的原子性。
+- `agent_plugin_development_integration` 使用真实启动器，检查源码分页、修订冲突、静态预检、
+  副本提交后读回、无效 XHTML 拒绝以及长错误输出的末尾栈帧。
+- `legacy_plugin_binary_epub2_integration` 和 `legacy_plugin_binary_epub3_integration`
+  覆盖原有插件运行路径。Agent 的候选插件副本测试仍限 Live v2。
