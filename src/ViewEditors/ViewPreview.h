@@ -128,6 +128,7 @@ signals:
      *
      * @param new_zoom_factor The new zoom factor of the View.
      */
+    void PageZoomApplied();
     void ZoomFactorChanged(float new_zoom_factor);
 
     void LinkClicked(const QUrl &url);

@@ -1077,7 +1077,7 @@ void PreviewWindow::ConnectSignalsToSlots()
     // Only a zoom change during navigation needs time for Chromium to
     // relayout. A subsequent page or explicit scroll cancels the old timer.
     m_zoomSettleTimer.setSingleShot(true);
-    connect(m_Preview->page(), &QWebEnginePage::zoomFactorChanged, this, [this]() {
+    connect(m_Preview, &ViewPreview::PageZoomApplied, this, [this]() {
         if (m_updatingPage) m_zoomSettleTimer.start(30);
     });
     connect(&m_zoomSettleTimer, &QTimer::timeout, this, [this]() {

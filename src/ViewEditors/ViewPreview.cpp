@@ -180,7 +180,9 @@ float ViewPreview::GetZoomFactor() const
 
 void ViewPreview::Zoom()
 {
+    if (zoomFactor() == m_CurrentZoomFactor) return;
     setZoomFactor(m_CurrentZoomFactor);
+    emit PageZoomApplied();
 }
 
 void ViewPreview::UpdateDisplay()
@@ -254,9 +256,7 @@ void ViewPreview::LoadingProgress(int progress)
         m_isLoadFinished = true;
         m_LoadOkay = true;
     }
-    if (zoomFactor() != m_CurrentZoomFactor) {
-        setZoomFactor(m_CurrentZoomFactor);
-    }
+    Zoom();
     emit ViewProgress(progress);
 }
 
