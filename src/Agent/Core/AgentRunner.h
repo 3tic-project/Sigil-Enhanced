@@ -79,6 +79,7 @@ private:
     void setState(AgentRunState state);
     ToolResult executeTool(const ToolCall &call);
     void publishToolOutcome(const ToolCall &call, const ToolResult &result);
+    void summarizeCheckpoint(HistoryCheckpoint &checkpoint, qint64 contextLimit);
     void rollbackOpenWork();
     bool bookTargetMatchesRun() const;
     AgentRunResult continueTurn();
@@ -140,6 +141,8 @@ private:
     QJsonArray m_pinnedTools;
     QJsonObject m_pinnedToolContext;
     HistoryCheckpoint m_checkpoint;
+    QByteArray m_lastFailure;
+    int m_repeatedFailures = 0;
     qint64 m_lastInputTokens = -1;
 };
 

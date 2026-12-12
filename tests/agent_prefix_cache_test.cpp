@@ -341,5 +341,50 @@ int main()
     routedRunner.runTurn("hello");
     Require(!steps.last().messages.first().content.contains("# Skill: release-preflight"),
             "skill leaked into new session");
+    for (bool valid : {true, false}) {
+        AgentSession history;
+        history.append(AgentEventType::UserMessage, {{"text", "Keep ruby"}});
+        for (int i = 0; i < 10; ++i) {
+            ToolCall call{QString::number(i), "book.summary", "{}"};
+            history.append(AgentEventType::AssistantMessage,
+                {{"tool_calls", QJsonArray{toolCallToJson(call)}}, {"reasoning_content", "private trace"}});
+            history.append(AgentEventType::ToolCompleted, {{"tool_call_id", call.id}, {"name", call.name},
+                {"result", QString(6000, 'a')}});
+        }
+        MockModelProvider summarizer;
+        int calls = 0;
+        summarizer.setScript([&](const ModelRequest &request) {
+            ModelTurn turn;
+            ++calls;
+            if (request.tools.isEmpty()) {
+                Require(!wire(request.messages).contains("private trace"), "reasoning leaked into summary");
+                if (valid) turn.content = R"({"goal":"format","decisions":"retain ruby","results":"","pending":"chapter 2"})";
+                else turn.error = "unavailable";
+            } else if (calls == 1) {
+                turn.toolCalls.append(ToolCall{"first", "book.summary", "{}"});
+                turn.usage.inputTokens = 100000;
+            } else {
+                Require(wire(request.messages).contains("compaction-summary")
+                        && wire(request.messages).contains("retain ruby") == valid, "bad semantic fallback");
+                turn.content = "done";
+            }
+            return turn;
+        });
+        AgentRunner compact(&history, &summarizer, &registry, &book, &policy, &gate, &cancellation);
+        compact.setMode(AgentMode::Ask);
+        Require(compact.runTurn("continue").state == AgentRunState::Completed && calls == 3,
+                "usage pressure must schedule one bounded summary request");
+    }
+    AgentSession loop;
+    MockModelProvider broken;
+    broken.setScript([&](const ModelRequest &request) {
+        if (broken.requestCount() == 3) Require(wire(request.messages).contains("recovery_hint"), "missing recovery hint");
+        ModelTurn turn;
+        turn.toolCalls.append(ToolCall{QString::number(broken.requestCount()), "missing_tool", "{}"});
+        return turn;
+    });
+    AgentRunner breaker(&loop, &broken, &registry, &book, &policy, &gate, &cancellation);
+    Require(breaker.runTurn("test").state == AgentRunState::Failed && broken.requestCount() == 3,
+            "identical failures must stop the run");
     return EXIT_SUCCESS;
 }
