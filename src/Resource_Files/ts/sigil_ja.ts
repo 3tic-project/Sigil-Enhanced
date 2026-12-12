@@ -2226,6 +2226,10 @@ There always has to be at least one.</source>
         <translation>他のエディターグループで開く</translation>
     </message>
     <message>
+        <source>Open in Floating Window</source>
+        <translation>フローティングウィンドウで開く</translation>
+    </message>
+    <message>
         <location filename="../../MainUI/BookBrowser.cpp" line="2208"/>
         <location filename="../../MainUI/BookBrowser.cpp" line="2209"/>
         <source>Add Copy</source>
