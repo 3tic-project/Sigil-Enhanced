@@ -118,8 +118,6 @@ public slots:
     void ShowOverlay();
     void HideOverlay();
     QString GetHTML() const;
-    void ContinueCustomLoadAfterClear();
-    void ClearWebCache();
 
 signals:
     /**
@@ -169,6 +167,8 @@ private:
      * Actually performs the scrolling, will only be invoked after the document has loaded.
      */
     void ScrollToFragmentInternal(const QString &fragment);
+    void ClearWebCache();
+    void LoadCustomDocument();
 
     /**
      * Connects all the required signals to their respective slots.
@@ -208,7 +208,8 @@ private:
 
     QString m_xhtml_to_load;
     QString m_xhtml_path;
-    bool m_using_cache_clear = false;
+    enum class CacheState { Idle, Unloading, Clearing };
+    CacheState m_cacheState = CacheState::Idle;
 };
 
 #endif // VIEWPREVIEW_H

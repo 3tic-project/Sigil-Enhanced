@@ -137,6 +137,17 @@ void run(const QString &fixture)
     view->ScrollToFragment(QStringLiteral("missing"));
     require(waitFor(*view, "getSelection().anchorNode.textContent === 'Last'"),
             "A missing fragment changed the selection");
+
+    int loads = 0;
+    bool reentered = false;
+    QObject::connect(view, &ViewPreview::DocumentLoaded, &observer, [&]() { ++loads; });
+    QTimer::singleShot(0, &observer, [&]() { reentered = true; });
+    preview->setCacheClearNeeded();
+    require(preview->UpdatePage(chapter->GetFullPath(), source, editor->GetCaretLocation()),
+            "Cache refresh request was rejected");
+    require(!reentered && loads == 0, "Cache refresh ran a nested event loop");
+    require(waitFor(*view, centered) && reentered && loads == 1,
+            "Cache refresh lost the caret or published an intermediate blank document");
 }
 
 } // namespace

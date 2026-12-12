@@ -235,6 +235,7 @@ void ViewPreview::LinkHovered(const QString &url)
 
 void ViewPreview::LoadingStarted()
 {
+    if (m_cacheState != CacheState::Idle) return;
     DBG qDebug() << "Loading a page started";
     m_isLoadFinished = false;
     m_LoadOkay = false;
@@ -251,6 +252,7 @@ void ViewPreview::LoadingStarted()
 // and set it to finished when progress hits 100
 void ViewPreview::LoadingProgress(int progress)
 {
+    if (m_cacheState != CacheState::Idle) return;
     DBG qDebug() << "Loading progress " << progress;
     if (progress >= 100 && !m_CustomSetDocumentInProgress) {
         m_isLoadFinished = true;
@@ -264,6 +266,15 @@ void ViewPreview::LoadingProgress(int progress)
 
 void ViewPreview::UpdateFinishedState(bool okay)
 {
+    // The intermediate blank page releases the previous chapter's resources.
+    // Never report it to clients as the newly rendered chapter.
+    if (m_cacheState == CacheState::Unloading) {
+        m_cacheState = CacheState::Clearing;
+        QTimer::singleShot(0, this, &ViewPreview::ClearWebCache);
+        return;
+    }
+    if (m_cacheState == CacheState::Clearing) return;
+
     // AAArrrrggggggghhhhhhhh - Qt 5.12.2 has a bug that returns 
     // loadFinished with okay set to false when caused by 
     // clicking a link that acceptNavigationRequest denies
@@ -463,60 +474,37 @@ void ViewPreview::CustomSetDocument(const QString &path, const QString &html, bo
     m_isLoadFinished = false;
     m_xhtml_to_load = html;
     m_xhtml_path = path;
-    m_using_cache_clear = clear_the_cache;
-    if (m_using_cache_clear) {
-        ClearWebCache();
+    // A newer request during a cache clear replaces the pending document.
+    if (m_cacheState != CacheState::Idle) return;
+    if (clear_the_cache) {
+        m_cacheState = CacheState::Unloading;
+        setUrl(QUrl(QStringLiteral("about:blank")));
     } else {
-        ContinueCustomLoadAfterClear();
+        LoadCustomDocument();
     }
 }
 
 void ViewPreview::ClearWebCache()
 {
-    disconnect(page(), SIGNAL(loadStarted()), this, SLOT(LoadingStarted()));
-    disconnect(page(), SIGNAL(loadProgress(int)), this, SLOT(LoadingProgress(int)));
-    disconnect(page(), SIGNAL(loadFinished(bool)), this, SLOT(UpdateFinishedState(bool)));
-    disconnect(page(), SIGNAL(LinkClicked(const QUrl &)), this, SIGNAL(LinkClicked(const QUrl &)));
-    disconnect(page(), SIGNAL(linkHovered(const QString &)), this, SLOT(LinkHovered(const QString &)));
-    { 
-        // to force a true fresh load (absolutely nothing cached or leftover used)  we need to
-        // setUrl(QUrl("")) first before the cache clear - but I have no idea why this is needed!
-        // Do this safely without messing up the remainder of ViewPreview's load tracking logic
-        QEventLoop loop;
-        connect(page(), &QWebEnginePage::loadFinished, &loop, &QEventLoop::quit, Qt::QueuedConnection);
-        setUrl(QUrl(""));
-        loop.exec(QEventLoop::ExcludeUserInputEvents);
-    }
-    connect(page(), SIGNAL(loadStarted()), this, SLOT(LoadingStarted()));
-    connect(page(), SIGNAL(loadProgress(int)), this, SLOT(LoadingProgress(int)));
-    connect(page(), SIGNAL(loadFinished(bool)), this, SLOT(UpdateFinishedState(bool)));
-    connect(page(), SIGNAL(LinkClicked(const QUrl &)), this, SIGNAL(LinkClicked(const QUrl &)));
-    connect(page(), SIGNAL(linkHovered(const QString &)), this, SLOT(LinkHovered(const QString &)));
-    
-    // tried the following but the entire cache still did not clear
-    // QString html = "<html><head><title>blank<title></head><body></body></html>";
-    // setHtml(html);
-
-    DBG qDebug() <<  "clearing Preview's httpcache";
-
+    auto reload = [this]() {
+        m_cacheState = CacheState::Idle;
+        LoadCustomDocument();
+    };
 #if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
+    // Profile initialization can also clear the cache. Listen only during
+    // this request so unrelated completions cannot reload a stale chapter.
+    connect(page()->profile(), &QWebEngineProfile::clearHttpCacheCompleted,
+            this, reload, Qt::SingleShotConnection);
+#endif
     page()->profile()->clearAllVisitedLinks();
     page()->profile()->clearHttpCache();
-#else
-    page()->profile()->clearAllVisitedLinks();
-    page()->profile()->clearHttpCache();
-    ContinueCustomLoadAfterClear();
+#if QT_VERSION < QT_VERSION_CHECK(6, 7, 0)
+    reload();
 #endif
 }
 
-
-void ViewPreview::ContinueCustomLoadAfterClear()
+void ViewPreview::LoadCustomDocument()
 {
-    if (m_using_cache_clear) {
-        DBG qDebug() <<  "Preview's httpcache was cleared";
-        m_using_cache_clear = false;
-    }
-
     // Sigil may explode if there is no xmlns
     // on the <html> element. So we will silently add it if needed to ensure
     // no errors occur, to allow loading of html documents created outside of
@@ -553,7 +541,4 @@ void ViewPreview::ConnectSignalsToSlots()
     connect(page(), SIGNAL(loadProgress(int)), this, SLOT(LoadingProgress(int)));
     connect(page(), SIGNAL(LinkClicked(const QUrl &)), this, SIGNAL(LinkClicked(const QUrl &)));
     connect(page(), SIGNAL(linkHovered(const QString &)), this, SLOT(LinkHovered(const QString &)));
-#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
-    connect(page()->profile(), SIGNAL(clearHttpCacheCompleted()), this, SLOT(ContinueCustomLoadAfterClear()));
-#endif
 }
