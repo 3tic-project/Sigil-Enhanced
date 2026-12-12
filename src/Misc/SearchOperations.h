@@ -98,6 +98,15 @@ public:
         const ApplyReplacementsOptions& options = ApplyReplacementsOptions());
 
     //------------- modified: FindPeplacePlus ---------------
+    // Text-only matching uses a different pattern on XML resources, but
+    // mixed selections must still be checked and committed as one batch.
+    struct SearchGroup {
+        QString pattern;
+        QList<Resource *> resources;
+    };
+    static int CountInFilesPlus(const QString &presearch, const QList<SearchGroup> &groups);
+    static int ReplaceInAllFIlesPlus(const QString &presearch, const QList<SearchGroup> &groups,
+                                    const QString &replacement);
     static int CountInFilesPlus(const QString& presearch_regex,
                                 const QString& search_regex,
                                 QList<Resource*> resources);

@@ -13,6 +13,8 @@
 #include <QFile>
 #include <QTemporaryDir>
 #include <future>
+#include <QSemaphore>
+#include <QThreadPool>
 #include <stdexcept>
 
 #include "Misc/SettingsStore.h"
@@ -186,6 +188,26 @@ void searches(const QString &root)
         item->SetText("cat <p>cat</p>");
         files << item;
     }
+    const QList<SearchOperations::SearchGroup> groups = {
+        {"cat", files.mid(0, 64)}, {"<p>", files.mid(64)}
+    };
+    require(SearchOperations::CountInFilesPlus({}, groups) == 192, "Mixed selection lost its patterns");
+    // Hold the pool until a queued edit has changed the second group. No
+    // result in the first group may have been written when validation fails.
+    QThreadPool *pool = QThreadPool::globalInstance();
+    const int limit = pool->maxThreadCount();
+    pool->setMaxThreadCount(1);
+    QSemaphore entered, release;
+    pool->start([&] { entered.release(); release.acquire(); });
+    entered.acquire();
+    auto *last = static_cast<TextResource *>(files.last());
+    QTimer::singleShot(0, last, [&] { last->SetText("concurrent"); release.release(); });
+    const int status = SearchOperations::ReplaceInAllFIlesPlus({}, groups, "changed");
+    pool->setMaxThreadCount(limit);
+    require(status < 0 && last->GetText() == "concurrent"
+            && static_cast<TextResource *>(files.first())->GetText() == "cat <p>cat</p>",
+            "Stale mixed selection partially committed");
+    last->SetText("cat <p>cat</p>");
     require(SearchOperations::CountInFiles("cat", files, false) == 256, "Parallel count failed");
     require(SearchOperations::CountInFilesPlus("<p>(.*?)</p>", "cat", files) == 128, "Plus count failed");
     require(owner.findChildren<TextDocument *>().isEmpty(), "Counting created editor layouts");

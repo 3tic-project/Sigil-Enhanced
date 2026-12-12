@@ -48,6 +48,7 @@ namespace
 struct SearchInput
 {
     QString text;
+    QString pattern;
     bool html;
 };
 
@@ -71,17 +72,19 @@ int CountText(const QString &presearch, const QString &pattern, const QString &t
 }
 
 template<class Transform>
-int RunSnapshotSearch(const QList<Resource *> &resources, bool replace, Transform transform,
+int RunSnapshotSearch(const QList<SearchOperations::SearchGroup> &groups, bool replace, Transform transform,
                       bool parallel = true)
 {
     Q_ASSERT(QThread::currentThread() == qApp->thread());
     QList<QPointer<TextResource>> targets;
     QList<SearchInput> inputs;
-    for (Resource *resource : resources) {
-        if (auto *text = qobject_cast<TextResource *>(resource)) {
-            QReadLocker locker(&text->GetLock());
-            targets.append(text);
-            inputs.append({text->GetText(), qobject_cast<HTMLResource *>(text) != nullptr});
+    for (const auto &group : groups) {
+        for (Resource *resource : group.resources) {
+            if (auto *text = qobject_cast<TextResource *>(resource)) {
+                QReadLocker locker(&text->GetLock());
+                targets.append(text);
+                inputs.append({text->GetText(), group.pattern, qobject_cast<HTMLResource *>(text) != nullptr});
+            }
         }
     }
     if (inputs.isEmpty()) return 0;
@@ -133,17 +136,17 @@ int RunSnapshotSearch(const QList<Resource *> &resources, bool replace, Transfor
     return count;
 }
 
-int ReplaceSnapshots(const QList<Resource *> &resources, const QString &presearch,
-                     const QString &pattern, const QString &replacement, bool plus)
+int ReplaceSnapshots(const QList<SearchOperations::SearchGroup> &groups, const QString &presearch,
+                     const QString &replacement, bool plus)
 {
     const QString trimmed = replacement.trimmed();
     const bool function = trimmed.startsWith("\\F<") && trimmed.endsWith('>');
     const bool parallel = !function || SPCRE::isBuiltinFunction(trimmed.mid(3, trimmed.size() - 4));
-    return RunSnapshotSearch(resources, true, [=](const SearchInput &input) {
+    return RunSnapshotSearch(groups, true, [=](const SearchInput &input) {
         SearchResult result;
         std::tie(result.text, result.count) = plus
-            ? SearchOperations::PerformGlobalReplacePlus(presearch, pattern, replacement, input.text)
-            : SearchOperations::PerformGlobalReplace(input.text, pattern, replacement);
+            ? SearchOperations::PerformGlobalReplacePlus(presearch, input.pattern, replacement, input.text)
+            : SearchOperations::PerformGlobalReplace(input.text, input.pattern, replacement);
         return result;
     }, parallel);
 }
@@ -156,10 +159,10 @@ int SearchOperations::CountInFiles(const QString &search_regex,
 {
     // The singleton constructor initializes the GUI wait cursor.
     if (check_spelling) SpellCheck::instance();
-    return RunSnapshotSearch(resources, false, [=](const SearchInput &input) {
+    return RunSnapshotSearch({{search_regex, resources}}, false, [=](const SearchInput &input) {
         const int count = check_spelling && input.html
-            ? HTMLSpellCheck::CountMisspelledWords(input.text, 0, input.text.size(), search_regex)
-            : CountText({}, search_regex, input.text);
+            ? HTMLSpellCheck::CountMisspelledWords(input.text, 0, input.text.size(), input.pattern)
+            : CountText({}, input.pattern, input.text);
         return SearchResult{count, {}};
     });
 }
@@ -168,7 +171,7 @@ int SearchOperations::ReplaceInAllFIles(const QString &search_regex,
                                         const QString &replacement,
                                         QList<Resource *> resources)
 {
-    return ReplaceSnapshots(resources, {}, search_regex, replacement, false);
+    return ReplaceSnapshots({{search_regex, resources}}, {}, replacement, false);
 }
 
 std::tuple<QString, int> SearchOperations::PerformGlobalReplace(const QString &text,
@@ -262,8 +265,13 @@ int SearchOperations::CountInFilesPlus(const QString& presearch_regex,
                                        const QString& search_regex,
                                        QList<Resource*> resources)
 {
-    return RunSnapshotSearch(resources, false, [=](const SearchInput &input) {
-        return SearchResult{CountText(presearch_regex, search_regex, input.text), {}};
+    return CountInFilesPlus(presearch_regex, {{search_regex, resources}});
+}
+
+int SearchOperations::CountInFilesPlus(const QString &presearch, const QList<SearchGroup> &groups)
+{
+    return RunSnapshotSearch(groups, false, [=](const SearchInput &input) {
+        return SearchResult{CountText(presearch, input.pattern, input.text), {}};
     });
 }
 
@@ -332,7 +340,13 @@ int SearchOperations::ReplaceInAllFIlesPlus(const QString& presearch_regex,
                                             const QString& replacement,
                                             QList<Resource*> resources)
 {
-    return ReplaceSnapshots(resources, presearch_regex, search_regex, replacement, true);
+    return ReplaceInAllFIlesPlus(presearch_regex, {{search_regex, resources}}, replacement);
+}
+
+int SearchOperations::ReplaceInAllFIlesPlus(const QString &presearch, const QList<SearchGroup> &groups,
+                                           const QString &replacement)
+{
+    return ReplaceSnapshots(groups, presearch, replacement, true);
 }
 
 std::tuple<QString, int> SearchOperations::PerformGlobalReplacePlus(const QString& presearch_regex,

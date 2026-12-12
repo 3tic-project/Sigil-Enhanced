@@ -985,14 +985,9 @@ int FindReplacePlus::CountInFiles()
     QList<Resource *> text_only_files;
     QList<Resource *> plain_files;
     SplitByTextOnly(search_files, text_only_files, plain_files);
-    int count = 0;
-    if (!text_only_files.isEmpty()) {
-        count += SearchOperations::CountInFilesPlus(GetPreSearchRegex(), BuildSearchRegex(true), text_only_files);
-    }
-    if (!plain_files.isEmpty()) {
-        count += SearchOperations::CountInFilesPlus(GetPreSearchRegex(), BuildSearchRegex(false), plain_files);
-    }
-    return count;
+    return SearchOperations::CountInFilesPlus(GetPreSearchRegex(), {
+        {BuildSearchRegex(true), text_only_files}, {BuildSearchRegex(false), plain_files}
+    });
 }
 
 int FindReplacePlus::ReplaceInAllFiles()
@@ -1005,13 +1000,13 @@ int FindReplacePlus::ReplaceInAllFiles()
     QList<Resource *> plain_files;
     SplitByTextOnly(search_files, text_only_files, plain_files);
     const QString replacement = ui.cbReplace->lineEdit()->text();
+    const QString presearch = GetPreSearchRegex();
+    const QList<SearchOperations::SearchGroup> groups = {
+        {BuildSearchRegex(true), text_only_files}, {BuildSearchRegex(false), plain_files}
+    };
     if (SettingsStoreExtend().replaceAllCheckpoint()) {
-        const bool hasMatches =
-            (!text_only_files.isEmpty() && SearchOperations::CountInFilesPlus(
-                GetPreSearchRegex(), BuildSearchRegex(true), text_only_files) > 0)
-            || (!plain_files.isEmpty() && SearchOperations::CountInFilesPlus(
-                GetPreSearchRegex(), BuildSearchRegex(false), plain_files) > 0);
-        if (!hasMatches) return 0;
+        const int matches = SearchOperations::CountInFilesPlus(presearch, groups);
+        if (matches <= 0) return matches;
 
         ShowMessage(tr("Creating checkpoint before Replace All..."));
         if (!m_MainWindow->CreateRecoveryCheckpoint(true)) {
@@ -1020,18 +1015,8 @@ int FindReplacePlus::ReplaceInAllFiles()
         }
     }
 
-    int count = 0;
-    if (!text_only_files.isEmpty()) {
-        count += SearchOperations::ReplaceInAllFIlesPlus(
-                    GetPreSearchRegex(), BuildSearchRegex(true), replacement, text_only_files);
-    }
-    if (!plain_files.isEmpty()) {
-        count += SearchOperations::ReplaceInAllFIlesPlus(
-                    GetPreSearchRegex(), BuildSearchRegex(false), replacement, plain_files);
-    }
-    return count;
+    return SearchOperations::ReplaceInAllFIlesPlus(presearch, groups, replacement);
 }
-
 
 bool FindReplacePlus::FindInAllFiles(Direction direction)
 {
