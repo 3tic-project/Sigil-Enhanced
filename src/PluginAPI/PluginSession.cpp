@@ -5,6 +5,7 @@
 *************************************************************************/
 
 #include "PluginAPI/PluginSession.h"
+#include "Misc/StagedTextValidator.h"
 
 #include <algorithm>
 #include <cmath>
@@ -901,9 +902,73 @@ int PluginSession::ExitCode() const { return m_ExitCode; }
 quint64 PluginSession::BookRevision() const { return m_BookRevision; }
 bool PluginSession::SnippetMutated() const { return m_SnippetMutated; }
 
-void PluginSession::setDevelopmentTest(bool enabled)
+void PluginSession::setDevelopmentTest(bool enabled, bool sandboxCopy)
 {
     m_DevelopmentTest = enabled;
+    m_SandboxCopy = enabled && sandboxCopy;
+}
+
+QString PluginSession::sessionText(TextResource *resource) const
+{
+    const auto it = m_SandboxTexts.constFind(resource->GetIdentifier());
+    return it == m_SandboxTexts.cend() ? resource->GetText() : it.value();
+}
+
+// Copy-on-write overlay scoped to one candidate process. Never enter the
+// physical commit, editor, recovery checkpoint or package mutation paths.
+void PluginSession::commitSandbox(const QJsonValue &id)
+{
+    QHash<QString, QString> texts, media;
+    auto staged = m_SandboxTexts;
+    QJsonArray committed;
+    auto changes = m_SandboxReport.value("changes").toArray();
+    for (const auto &change : m_Transaction->Changes()) {
+        auto *resource = ResolveTextResource(change.resourceId);
+        if (!resource || resource->Type() == Resource::OPFResourceType
+            || Revision(resource) != change.baseRevision || sessionText(resource) != change.originalText) {
+            RespondError(id, PluginApi::RevisionConflict, "Unsupported package edit or changed resource");
+            return;
+        }
+        if (change.stagedText == change.originalText) continue;
+        const QString path = resource->GetRelativePath();
+        texts.insert(path, change.stagedText);
+        media.insert(path, resource->GetMediaType());
+        staged.insert(change.resourceId, change.stagedText);
+        committed.append(QJsonObject{{"resource_id", change.resourceId}, {"book_path", path},
+                                     {"revision", static_cast<qint64>(change.baseRevision + 1)}});
+        if (changes.size() < 8) {
+            qsizetype at = 0;
+            while (at < change.originalText.size() && at < change.stagedText.size()
+                   && change.originalText.at(at) == change.stagedText.at(at)) ++at;
+            changes.append(QJsonObject{{"book_path", path.left(180)}, {"offset_utf16", at},
+                {"before", change.originalText.mid(at, 64)}, {"after", change.stagedText.mid(at, 64)}});
+        }
+    }
+    qint64 units = 0;
+    for (const auto &text : std::as_const(staged)) units += text.size();
+    if (units > 16 * 1024 * 1024) {
+        RespondError(id, PluginApi::PayloadTooLarge, "Sandbox text limit exceeded");
+        return;
+    }
+    const auto validation = SearchBatch::StagedTextValidator::Validate(texts, media);
+    if (!validation.success) {
+        const auto issue = validation.issues.value(0);
+        RespondError(id, PluginApi::ValidationFailed, QStringLiteral("%1:L%2 %3")
+            .arg(issue.resourcePath).arg(issue.line).arg(issue.message));
+        return;
+    }
+    for (const auto &item : committed) ++m_ResourceRevisions[item.toObject().value("resource_id").toString()];
+    m_SandboxTexts.swap(staged);
+    m_SandboxReport = {{"changes", changes}, {"modified_files", m_SandboxTexts.size()},
+        {"commits", m_SandboxReport.value("commits").toInt() + 1},
+        {"xml_validated", m_SandboxReport.value("xml_validated").toInt() + validation.validatedResourceCount}};
+    const QString transactionId = m_Transaction->Id();
+    ClearTextWriteUploads();
+    m_Transaction.reset();
+    ReleaseWriter();
+    Respond(id, QJsonObject{{"transaction_id", transactionId}, {"committed", committed},
+        {"modified", committed.size()}, {"added", 0}, {"removed", 0}, {"relocated", 0},
+        {"archive_files", 0}, {"checkpoint_created", false}, {"checkpoint_book_id", ""}});
 }
 
 QString PluginSession::RunLogId() const
@@ -955,7 +1020,10 @@ void PluginSession::CaptureProcessOutput()
     if (!err.isEmpty()) {
         m_CapturedStderrLength += err.size();
         if (bounded) {
-            appendBoundedOutput(&m_CapturedStderr, err, kMaxCapturedSnippetUnits);
+            if (m_DevelopmentTest && m_CapturedStderr.size() + err.size() > kMaxCapturedSnippetUnits) {
+                m_CapturedStderr += err;
+                m_CapturedStderr = m_CapturedStderr.left(1024) + m_CapturedStderr.right(kMaxCapturedSnippetUnits - 1024);
+            } else appendBoundedOutput(&m_CapturedStderr, err, kMaxCapturedSnippetUnits);
             appendBoundedOutput(&m_CapturedOutput, err, kMaxCapturedSnippetUnits);
         } else {
             m_CapturedStderr += err;
@@ -1128,7 +1196,14 @@ void PluginSession::Dispatch(const QJsonObject &request)
         return;
     }
 
-    if ((m_SnippetReadOnly || m_DevelopmentTest) && (method.startsWith(QLatin1String("transaction."))
+    static const QSet<QString> sandboxMethods{
+        "transaction.begin", "transaction.readText", "transaction.readTextRange",
+        "transaction.applyTextEdits", "transaction.replaceText", "transaction.writeTextBegin",
+        "transaction.writeTextChunk", "transaction.writeTextEnd", "transaction.writeTextAbort",
+        "transaction.preview", "transaction.validate", "transaction.commit", "transaction.rollback"
+    };
+    const bool sandboxMethod = m_SandboxCopy && sandboxMethods.contains(method);
+    if ((m_SnippetReadOnly || m_DevelopmentTest) && ((method.startsWith(QLatin1String("transaction.")) && !sandboxMethod)
                               || method.startsWith(QLatin1String("input."))
                               || method.startsWith(QLatin1String("output."))
                               || method == QLatin1String("editor.applyEdits")
@@ -1436,7 +1511,7 @@ void PluginSession::Dispatch(const QJsonObject &request)
         } else {
             resource->InitialLoad();
             Respond(id, QJsonObject {
-                { QStringLiteral("text"), resource->GetText() },
+                { QStringLiteral("text"), sessionText(resource) },
                 { QStringLiteral("revision"), static_cast<qint64>(Revision(resource)) }
             });
         }
@@ -1454,7 +1529,7 @@ void PluginSession::Dispatch(const QJsonObject &request)
             RespondError(id, -32602, QStringLiteral("Text range is invalid"));
         } else {
             resource->InitialLoad();
-            const QString text = resource->GetText();
+            const QString text = sessionText(resource);
             if (start > text.size() || !IsUtf16Boundary(text, start)) {
                 RespondError(id, PluginApi::InvalidPatch,
                              QStringLiteral("Text range start is outside the document or splits a surrogate pair"));
@@ -1547,7 +1622,7 @@ void PluginSession::Dispatch(const QJsonObject &request)
         QString copy_error;
         if (TextResource *text = qobject_cast<TextResource *>(resource)) {
             text->InitialLoad();
-            const QByteArray data = text->GetText().toUtf8();
+            const QByteArray data = sessionText(text).toUtf8();
             if (data.size() > MAX_MATERIALIZED_BYTES - m_MaterializedBytes) {
                 copy_error = QStringLiteral("Session temporary materialization byte limit reached");
             } else if (temporary->write(data) != data.size()) {
@@ -1931,7 +2006,7 @@ void PluginSession::Dispatch(const QJsonObject &request)
             resource->InitialLoad();
             const QJsonObject item {
                 { QStringLiteral("resource_id"), resource->GetIdentifier() },
-                { QStringLiteral("text"), resource->GetText() },
+                { QStringLiteral("text"), sessionText(resource) },
                 { QStringLiteral("revision"), static_cast<qint64>(Revision(resource)) }
             };
             const qsizetype item_size = QJsonDocument(item).toJson(QJsonDocument::Compact).size();
@@ -2007,7 +2082,7 @@ void PluginSession::Dispatch(const QJsonObject &request)
         }
         resource->InitialLoad();
         quint64 revision = 0;
-        const QString text = transaction->ReadText(resource->GetIdentifier(), resource->GetText(),
+        const QString text = transaction->ReadText(resource->GetIdentifier(), sessionText(resource),
                                                    Revision(resource), &revision);
         Respond(id, QJsonObject {
             { QStringLiteral("resource_id"), resource->GetIdentifier() },
@@ -2039,7 +2114,7 @@ void PluginSession::Dispatch(const QJsonObject &request)
                 return;
             }
             resource->InitialLoad();
-            text = transaction->ReadText(resource->GetIdentifier(), resource->GetText(),
+            text = transaction->ReadText(resource->GetIdentifier(), sessionText(resource),
                                          Revision(resource), &revision);
             staged = transaction->HasChange(resource->GetIdentifier());
         }
@@ -2109,7 +2184,7 @@ void PluginSession::Dispatch(const QJsonObject &request)
             }
             if (resource) {
                 resource->InitialLoad();
-                transaction->ReadText(resource->GetIdentifier(), resource->GetText(),
+                transaction->ReadText(resource->GetIdentifier(), sessionText(resource),
                                       Revision(resource), &required_revision);
             }
             if (upload.expectedRevision != required_revision) {
@@ -2238,7 +2313,7 @@ void PluginSession::Dispatch(const QJsonObject &request)
                 TextResource *resource = ResolveTextResource(target_id);
                 if (resource) {
                     resource->InitialLoad();
-                    staged = transaction->ReplaceText(target_id, resource->GetText(),
+                    staged = transaction->ReplaceText(target_id, sessionText(resource),
                         Revision(resource), upload->expectedRevision, text, &stage_error);
                 }
             }
@@ -2866,7 +2941,7 @@ void PluginSession::Dispatch(const QJsonObject &request)
         }
         if (resource) {
             resource->InitialLoad();
-            transaction->ReadText(resource->GetIdentifier(), resource->GetText(), Revision(resource),
+            transaction->ReadText(resource->GetIdentifier(), sessionText(resource), Revision(resource),
                                   &required_revision);
         }
         if (expected_revision != required_revision) {
@@ -2886,10 +2961,10 @@ void PluginSession::Dispatch(const QJsonObject &request)
                 : transaction->ApplyAddedTextEdits(target_id, expected_revision,
                     params.value(QStringLiteral("edits")).toArray(), &stage_error))
             : (method == QStringLiteral("transaction.replaceText")
-                ? transaction->ReplaceText(resource->GetIdentifier(), resource->GetText(), Revision(resource),
+                ? transaction->ReplaceText(resource->GetIdentifier(), sessionText(resource), Revision(resource),
                                            expected_revision, params.value(QStringLiteral("text")).toString(),
                                            &stage_error)
-                : transaction->ApplyEdits(resource->GetIdentifier(), resource->GetText(), Revision(resource),
+                : transaction->ApplyEdits(resource->GetIdentifier(), sessionText(resource), Revision(resource),
                                           expected_revision, params.value(QStringLiteral("edits")).toArray(),
                                           &stage_error));
         if (!staged) {
@@ -3077,6 +3152,11 @@ void PluginSession::Dispatch(const QJsonObject &request)
     } else if (method == QStringLiteral("transaction.commit")) {
         PluginApi::TextTransaction *transaction = RequireTransaction(params, id);
         if (!transaction) return;
+        if (m_DevelopmentTest) {
+            if (m_SandboxCopy) commitSandbox(id);
+            else RespondError(id, PluginApi::PermissionDenied, "Read-only development test");
+            return;
+        }
         QJsonArray conflicts;
         QList<PluginApi::StagedTextChange> dirty_changes;
         QList<PluginApi::StagedBinaryChange> dirty_binary_changes;

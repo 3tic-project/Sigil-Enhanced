@@ -759,9 +759,12 @@ stdout、stderr 和宿主终态。
 | `plugin.install` / `plugin.update` | 按用户目标安装或升级。升级对照当前安装摘要 |
 | `plugin.version.list` / `plugin.version.rollback` | 查找历史版本，恢复代码和插件偏好 |
 
-`plugin.test.run` 支持 Live v2 的 edit 和 validation command 插件。测试拒绝 Book 写入，
-跳过插件的模态显示并取消文件选择，记录退出码、输出、源码摘要和 run ID。正式交互界面、
-写入行为、Legacy v1 和其他插件类型需要相应的实际验收。Agent 管理的安装会校验工程是否
+`plugin.test.run` 支持 Live v2 的 edit 和 validation command 插件。默认 `readonly` 拒绝写入。
+`mode:"sandbox_copy"` 把已有文本资源的事务提交到该进程会话独有的内存副本，支持提交后读回、
+XML 良构校验及最多 8 条变更片段。副本合计限 16 Mi 个 UTF-16 单元。结构、包、二进制、编辑器
+写入和输入输出插件不在此范围内。两种模式均跳过模态显示并取消文件选择，记录退出码、源码
+摘要和 run ID，保留错误输出尾部与最后一个 Python 栈帧。该隔离只覆盖宿主 Book API，
+Python 仍有本机进程权限。请只运行可信代码。正式交互界面、实际落盘和 Legacy v1 需另行验收。Agent 管理的安装会校验工程是否
 仍与归档一致；关闭书籍清理工程后，可以通过常规插件管理器安装返回的独立 ZIP。
 
 在 Ask 和 Plan 模式中可查询文档和历史。仅编写插件时，Agent 返回 ZIP、源码版本和验证

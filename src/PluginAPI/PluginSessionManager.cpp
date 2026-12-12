@@ -41,7 +41,7 @@ PluginSession *PluginSessionManager::StartSession(const Plugin &plugin, QString 
                                                   const QString &snippet_path,
                                                   bool snippet_read_only,
                                                   PluginLogging::Origin origin,
-                                                  const QString &source_digest, QString *run_id, bool development_test)
+                                                  const QString &source_digest, QString *run_id, bool development_test, bool sandbox_copy)
 {
     if (plugin.get_lifetime() == QStringLiteral("book-session")) {
         for (PluginSession *running : std::as_const(m_Sessions)) {
@@ -58,7 +58,7 @@ PluginSession *PluginSessionManager::StartSession(const Plugin &plugin, QString 
     session->setQuiet(quiet);
     if (!snippet_path.isEmpty()) session->setSnippetPath(snippet_path);
     session->setSnippetReadOnly(snippet_read_only);
-    session->setDevelopmentTest(development_test);
+    session->setDevelopmentTest(development_test, sandbox_copy);
     const QUuid id = session->SessionId();
     connect(session, &PluginSession::Ended, this, [this, id]() {
         PluginSession *finished = m_Sessions.take(id);
@@ -148,7 +148,7 @@ bool PluginSessionManager::RunSnippetDetailed(const QString &script, SnippetRunO
 
 bool PluginSessionManager::RunDevelopmentTest(const Plugin &plugin, const QString &sourceDigest,
                                                SnippetRunOutcome *outcome, QString *error, int timeoutMs,
-                                               const std::function<bool()> &cancelled)
+                                               const std::function<bool()> &cancelled, bool sandboxCopy)
 {
     if (outcome) *outcome = {};
     if (cancelled && cancelled()) {
@@ -157,7 +157,7 @@ bool PluginSessionManager::RunDevelopmentTest(const Plugin &plugin, const QStrin
     }
     PluginSession *session = StartSession(plugin, error, true, {}, false,
                                           PluginLogging::Origin::Agent, sourceDigest,
-                                          outcome ? &outcome->runId : nullptr, true);
+                                          outcome ? &outcome->runId : nullptr, true, sandboxCopy);
     if (!session) return false;
     const quint64 initialRevision = session->BookRevision();
     const bool passed = WaitForSession(session, nullptr, nullptr, nullptr, error, timeoutMs,
@@ -191,6 +191,7 @@ bool PluginSessionManager::WaitForSession(PluginSession *session, QString *statu
         }
         if (output) *output = session->CapturedOutput();
         if (outcome) {
+            outcome->sandboxReport = session->sandboxReport();
             outcome->status = completed_status;
             outcome->message = session->FinishMessage();
             outcome->stdoutText = session->CapturedStdout();

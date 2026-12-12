@@ -71,7 +71,8 @@ public:
     void setQuiet(bool quiet);
     void setSnippetPath(const QString &path);
     void setSnippetReadOnly(bool read_only);
-    void setDevelopmentTest(bool enabled);
+    void setDevelopmentTest(bool enabled, bool sandboxCopy);
+    QJsonObject sandboxReport() const { return m_SandboxReport; }
     QString CapturedOutput() const;
     QString CapturedStdout() const;
     QString CapturedStderr() const;
@@ -217,6 +218,11 @@ private:
     int m_ExitCode = -1;
     bool m_SnippetReadOnly = false;
     bool m_DevelopmentTest = false;
+    bool m_SandboxCopy = false;
+    QHash<QString, QString> m_SandboxTexts;
+    QJsonObject m_SandboxReport;
+    QString sessionText(TextResource *resource) const;
+    void commitSandbox(const QJsonValue &id);
     bool m_SnippetMutated = false;
     QString m_SnippetPath;
     std::unique_ptr<PluginLogging::RunLog> m_RunLog;

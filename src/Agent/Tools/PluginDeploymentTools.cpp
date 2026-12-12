@@ -198,6 +198,10 @@ QString boundedPreview(const QString &text, int maximum)
 PluginEngineering::Result testProject(SigilBookWorkspace *workspace, AgentCancellation *cancellation,
                                      const QJsonObject &args)
 {
+    const QString mode = args.value("mode").toString("readonly");
+    if (mode != "readonly" && mode != "sandbox_copy")
+        return {"INVALID_ARGUMENT", "Choose readonly or sandbox_copy.", {}};
+    const bool sandbox = mode == "sandbox_copy";
     const QString bookSession = workspace->bookSessionId();
     const quint64 bookRevision = workspace->revision();
     auto *sessions = workspace->pluginSessionManager();
@@ -239,7 +243,7 @@ PluginEngineering::Result testProject(SigilBookWorkspace *workspace, AgentCancel
     QString error;
     const int timeout = qBound(1000, args.value("timeout_ms").toInt(30000), 60000);
     const bool passed = sessions->RunDevelopmentTest(manifest.plugin, sourceDigest, &outcome, &error, timeout,
-        [cancellation]() { return cancellation && cancellation->isCancelled(); }) && outcome.exitCode == 0;
+        [cancellation]() { return cancellation && cancellation->isCancelled(); }, sandbox) && outcome.exitCode == 0;
 
     const bool sameBook = workspace->bookSessionId() == bookSession && workspace->revision() == bookRevision
         && !outcome.bookChanged;
@@ -249,13 +253,31 @@ PluginEngineering::Result testProject(SigilBookWorkspace *workspace, AgentCancel
                        {"source_digest", sourceDigest}, {"book_session_id", bookSession},
                        {"book_revision", static_cast<qint64>(bookRevision)},
                        {"live_book_revision", static_cast<qint64>(outcome.liveBookRevision)}, {"exit_code", outcome.exitCode},
-                       {"scope", "live_v2_read_only_smoke"}, {"ui_exercised", false},
+                       {"scope", sandbox ? "live_v2_text_copy" : "live_v2_read_only_smoke"}, {"ui_exercised", false},
                        {"status", verified ? "passed" : stopped ? "cancelled" : !sameBook ? "stale_target" : "failed"}};
     const bool recorded = PluginEngineering::recordArtifactTest(Utility::DefinePrefsDir(), artifactDigest, report);
     report.insert("report_persisted", recorded);
     report.insert("zip_path", artifact.data.value("zip_path"));
-    report.insert("stdout", boundedPreview(outcome.stdoutText, 1100));
-    report.insert("stderr", boundedPreview(outcome.stderrText, 900));
+    if (sandbox) report.insert("sandbox", outcome.sandboxReport);
+    const auto output = [](const QString &text, int head, int tail) -> QString {
+        if (text.size() <= head + tail) return text;
+        int start = text.size() - tail;
+        if (text.at(start).isLowSurrogate()) ++start;
+        return boundedPreview(text, head) + "\n…\n" + text.mid(start);
+    };
+    report.insert("stdout", output(outcome.stdoutText, 550, 550));
+    report.insert("stderr", output(outcome.stderrText, 300, 1500));
+    const QString trace = outcome.stderrText.trimmed();
+    static const QRegularExpression frame(QStringLiteral(R"re(File "([^"\n]+)", line (\d+))re"));
+    auto frames = frame.globalMatch(trace);
+    QRegularExpressionMatch last;
+    while (frames.hasNext()) last = frames.next();
+    if (last.hasMatch()) {
+        const QString exception = trace.section('\n', -1);
+        report.insert("traceback_summary", QJsonObject{{"file", QFileInfo(last.captured(1)).fileName()},
+            {"line", last.captured(2).toInt()}, {"exception", exception.section(':', 0, 0).left(120)},
+            {"message", exception.section(':', 1).trimmed().left(360)}});
+    }
     if (!sameBook) return {"BOOK_TARGET_CHANGED", "The development test's book changed.", report};
     if (stopped) return {"CANCELLED", "The development test was cancelled.", report};
     if (!verified) return {"PLUGIN_TEST_FAILED", error.isEmpty() ? QStringLiteral("The candidate did not exit successfully.") : error.left(300), report};
@@ -355,8 +377,8 @@ void registerPluginDeploymentTools(ToolRegistry *registry, SigilBookWorkspace *w
                 });
         }
         add("plugin.test.run",
-            "Build and run the exact candidate using the Live v2 launcher against the current in-memory Book. Read-only smoke test for edit and validation commands. Interactive presentation is skipped.",
-            {{"project_id", String}, {"timeout_ms", Integer}, {"expected_source_digest", String}},
+            "Build and run the exact candidate using the Live v2 launcher against the current in-memory Book. Default readonly. mode sandbox_copy tests text transactions on isolated copies with XML checks. No structural changes, package edits or interactive presentation. Python itself is not sandboxed.",
+            {{"project_id", String}, {"mode", String}, {"timeout_ms", Integer}, {"expected_source_digest", String}},
             {"project_id"}, ToolRisk::ReversibleEdit,
             [workspace, cancellation](const QJsonObject &args) { return testProject(workspace, cancellation, args); });
     }

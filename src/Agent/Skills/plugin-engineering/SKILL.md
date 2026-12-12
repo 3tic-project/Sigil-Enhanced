@@ -33,8 +33,10 @@ metadata:
 4. Run `plugin.test.run` for a Live v2 edit or validation candidate with a
    read-only smoke path. The tool builds the archive and runs that candidate
    through the real launcher on the current Book. It records the source digest
-   and run ID and skips interactive UI. A candidate that needs Book mutations
-   or UI acceptance needs a separate test. Legacy and other unsupported cases
+   and run ID and skips interactive UI. For text transactions on existing
+   resources, run with mode `sandbox_copy` to commit into a private copy and
+   inspect the diff and XML checks. This isolates Book writes only. Structural
+   edits, package changes and UI acceptance need separate tests. Legacy and other unsupported cases
    can still be packaged with `plugin.package.build`.
 5. Return the usable ZIP path, the verified runtime, and the actual test status.
    Install or update when the user asks for deployment. Creating a plugin or

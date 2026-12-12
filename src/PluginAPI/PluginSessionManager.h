@@ -9,6 +9,7 @@
 #define PLUGINSESSIONMANAGER_H
 
 #include <QHash>
+#include <QJsonObject>
 #include <QObject>
 #include <QString>
 #include <QUuid>
@@ -32,6 +33,7 @@ struct SnippetRunOutcome {
     qint64 stderrLength = 0;
     QString output;
     int exitCode = -1;
+    QJsonObject sandboxReport;
     bool bookChanged = false;
     quint64 liveBookRevision = 0;
 };
@@ -57,7 +59,7 @@ public:
                             bool read_only = false);
     bool RunDevelopmentTest(const Plugin &plugin, const QString &sourceDigest,
                             SnippetRunOutcome *outcome, QString *error, int timeoutMs,
-                            const std::function<bool()> &cancelled);
+                            const std::function<bool()> &cancelled, bool sandboxCopy = false);
     bool AcquireWriter(const QUuid &session_id);
     void ReleaseWriter(const QUuid &session_id);
     void StopAll();
@@ -78,7 +80,7 @@ private:
                                 bool snippet_read_only = false,
                                 PluginLogging::Origin origin = PluginLogging::Origin::Host,
                                 const QString &source_digest = {}, QString *run_id = nullptr,
-                                bool development_test = false);
+                                bool development_test = false, bool sandbox_copy = false);
     bool WaitForSession(PluginSession *session, QString *status, QString *plugin_type,
                         int *validation_error_count, QString *error, int timeout_ms,
                         QString *output, SnippetRunOutcome *outcome = nullptr,

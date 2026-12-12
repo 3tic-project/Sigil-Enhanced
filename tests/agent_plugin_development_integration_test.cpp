@@ -226,6 +226,39 @@ int main(int argc, char **argv)
         const auto denied = execute("plugin.test.run", {{"project_id", id}});
         require(!denied.ok && denied.code == "PLUGIN_TEST_FAILED" && !sessions.HasWriter()
                     && chapter->GetText() == live, "The smoke test did not enforce read-only Book behavior");
+        const QString sandboxId = checked(execute("plugin.project.create",
+            {{"plugin_id", "CopyTest"}, {"name", "Copy Test"}})).value("project_id").toString();
+        const QString editPlugin = QStringLiteral(R"PY(
+def run(plugin):
+    resource = next(r for r in plugin.book.text_resources() if r.book_path == "OEBPS/a.xhtml")
+    with plugin.book.transaction("Test replacement") as tx:
+        record = tx.read_text(resource)
+        updated = record["text"].replace("𠮷", "sandbox-value")
+        assert updated != record["text"]
+        tx.replace_text(resource, updated, expected_revision=record["revision"])
+        tx.commit()
+    assert plugin.book.read_text(resource)["text"] == updated
+    return 0
+)PY");
+        const QJsonObject sandboxArgs{{"project_id", sandboxId}, {"mode", "sandbox_copy"}};
+        const auto replaceCandidate = [&](const QString &script, int revision) {
+            checked(execute("plugin.fs.write", {{"project_id", sandboxId}, {"path", "plugin.py"},
+                {"text", script}, {"expected_revision", revision}}));
+        };
+        replaceCandidate(editPlugin, 1);
+        const auto report = checked(execute("plugin.test.run", sandboxArgs));
+        const auto diff = report.value("sandbox").toObject();
+        require(diff.value("modified_files") == 1 && diff.value("xml_validated") == 1
+                && report.value("scope") == "live_v2_text_copy" && chapter->GetText() == live
+                && !sessions.HasWriter(), "Candidate text commit leaked or was not validated");
+        replaceCandidate(QString(editPlugin).replace("sandbox-value", "<unclosed>"), 2);
+        require(execute("plugin.test.run", sandboxArgs).code == "PLUGIN_TEST_FAILED"
+                && chapter->GetText() == live && !sessions.HasWriter(), "Invalid XHTML escaped the sandbox");
+        replaceCandidate("import sys\ndef run(plugin):\n    print('x' * 40000, file=sys.stderr)\n    raise ValueError('tail-marker')\n", 3);
+        const auto crash = execute("plugin.test.run", sandboxArgs);
+        require(!crash.ok && crash.data.value("stderr").toString().contains("tail-marker")
+                && crash.data.value("traceback_summary").toObject().value("line") == 4,
+                "Long stderr lost its final traceback");
         checked(write("plugin.py", "import time\ndef run(plugin):\n    time.sleep(15)\n", 3));
         const auto timedOut = execute("plugin.test.run", {{"project_id", id}, {"timeout_ms", 1000}});
         require(timedOut.code == "PLUGIN_TEST_FAILED" && timedOut.message.contains("timed out")
