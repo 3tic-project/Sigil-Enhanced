@@ -9,7 +9,7 @@
 #include <QLocale>
 #include <QMessageBox>
 #include <QObject>
-#include <QProgressDialog>
+#include "MainUI/BookTaskProgress.h"
 #include <QPointer>
 #include <QReadLocker>
 #include <QSet>
@@ -265,17 +265,63 @@ DivPlan::Result BuildCmoaPlanWithProgress(
     const DivOptions& options,
     const QString& label)
 {
-    QProgressDialog progress(label, QObject::tr("Cancel"), 0, inputs.count(), parent);
-    progress.setWindowModality(Qt::WindowModal);
-    progress.setMinimumDuration(250);
-    progress.setValue(0);
-    return DivPlan::buildCmoa(inputs, options, [&progress](int completed, int total) {
-        progress.setMaximum(total);
-        progress.setValue(completed);
-        QCoreApplication::processEvents();
-        return !progress.wasCanceled();
-    });
+    DivPlan::Result plan;
+    const auto dispatch = BookTaskProgress::forWindow(parent, label);
+    if (!dispatch([&](const BuiltinPlugins::BookTask::Progress &progress) {
+            plan = DivPlan::buildCmoa(inputs, options, progress);
+        })) {
+        plan = {};
+        plan.cancelled = true;
+    }
+    return plan;
 }
+
+struct ParagraphSource {
+    QPointer<HTMLResource> resource;
+    QString bookpath;
+    QString text;
+};
+
+bool ParagraphSourcesMatch(const QList<ParagraphSource> &sources)
+{
+    for (const auto &source : sources) {
+        if (!source.resource || source.resource->GetRelativePath() != source.bookpath
+            || source.resource->GetText() != source.text) return false;
+    }
+    return true;
+}
+
+template<class Normalizer>
+struct ParagraphBatch {
+    QList<ParagraphSource> sources;
+    QList<typename Normalizer::Analysis> analyses;
+    QList<typename Normalizer::NormalizeResult> outputs;
+
+    bool prepare(QWidget *parent, const QList<HTMLResource *> &resources, bool normalize)
+    {
+        QStringList texts;
+        for (auto *resource : resources) {
+            if (!resource) continue;
+            resource->InitialLoad();
+            QReadLocker locker(&resource->GetLock());
+            sources.append({resource, resource->GetRelativePath(), resource->GetText()});
+            texts.append(sources.last().text);
+        }
+        const auto dispatch = BookTaskProgress::forWindow(parent, QObject::tr("Analyzing paragraphs"));
+        const bool completed = dispatch([&](const BuiltinPlugins::BookTask::Progress &progress) {
+            for (int i = 0; i < texts.size(); ++i) {
+                if (!progress(i, texts.size())) return;
+                const auto &text = texts.at(i);
+                analyses.append(Normalizer::analyzeXhtmlText(text));
+                if (normalize && analyses.last().safeToNormalize) {
+                    if (!progress(i, texts.size())) return;
+                    outputs.append(Normalizer::normalizeXhtmlText(text));
+                }
+            }
+        });
+        return completed && ParagraphSourcesMatch(sources);
+    }
+};
 
 bool FormatDivPlan(DivPlan::Result& plan,
                    const QHash<QString, HTMLResource*>& resources,
@@ -1296,7 +1342,6 @@ bool MainWindow::AnalyzeBrParagraphs()
 {
     SaveTabData();
 
-    QApplication::setOverrideCursor(Qt::WaitCursor);
     QList<ValidationResult> results;
     int checked = 0;
     int auto_candidates = 0;
@@ -1307,23 +1352,21 @@ bool MainWindow::AnalyzeBrParagraphs()
     if (!m_Book || !m_Book->GetFolderKeeper()) {
         results << ValidationResult(ValidationResult::ResType_Error, QString(), -1, -1,
                                     tr("BR paragraph analysis: no EPUB is currently loaded."));
-        QApplication::restoreOverrideCursor();
         m_ValidationResultsView->LoadResults(results);
         return false;
     }
 
-    const QList<HTMLResource*> html_resources =
-        m_Book->GetFolderKeeper()->GetResourceTypeList<HTMLResource>(true);
-    foreach(HTMLResource* resource, html_resources) {
-        if (!resource) {
-            continue;
-        }
-
-        checked++;
-        resource->InitialLoad();
-        const QString bookpath = resource->GetRelativePath();
-        const BuiltinPlugins::BrParagraphNormalizer::Analysis analysis =
-            BuiltinPlugins::BrParagraphNormalizer::analyzeXhtmlText(resource->GetText());
+    const auto book = m_Book;
+    ParagraphBatch<BuiltinPlugins::BrParagraphNormalizer> batch;
+    if (!batch.prepare(this, book->GetFolderKeeper()->GetResourceTypeList<HTMLResource>(true), false)
+        || m_Book != book) {
+        ShowMessageOnStatusBar(tr("Paragraph analysis cancelled or the book changed."));
+        return false;
+    }
+    for (int i = 0; i < batch.sources.size(); ++i) {
+        ++checked;
+        const QString &bookpath = batch.sources.at(i).bookpath;
+        const auto &analysis = batch.analyses.at(i);
 
         if (analysis.safeToNormalize) {
             auto_candidates++;
@@ -1345,7 +1388,6 @@ bool MainWindow::AnalyzeBrParagraphs()
                                     .arg(manual_candidates)
                                     .arg(skipped)
                                     .arg(total_paragraphs));
-    QApplication::restoreOverrideCursor();
 
     m_ValidationResultsView->LoadResults(results);
     ShowMessageOnStatusBar((auto_candidates + manual_candidates) > 0 ?
@@ -1465,9 +1507,8 @@ bool MainWindow::NormalizeAllBrParagraphs()
     }
 
     struct PlanEntry {
-        HTMLResource* resource = nullptr;
+        QPointer<HTMLResource> resource;
         QString bookpath;
-        BuiltinPlugins::BrParagraphNormalizer::Analysis analysis;
     };
 
     QList<PlanEntry> plan;
@@ -1476,22 +1517,21 @@ bool MainWindow::NormalizeAllBrParagraphs()
     int skipped = 0;
     int total_paragraphs = 0;
 
-    QApplication::setOverrideCursor(Qt::WaitCursor);
-    const QList<HTMLResource*> html_resources =
-        m_Book->GetFolderKeeper()->GetResourceTypeList<HTMLResource>(true);
-    foreach(HTMLResource* resource, html_resources) {
-        if (!resource) {
-            continue;
-        }
-
-        checked++;
-        resource->InitialLoad();
-        const QString bookpath = resource->GetRelativePath();
-        const BuiltinPlugins::BrParagraphNormalizer::Analysis analysis =
-            BuiltinPlugins::BrParagraphNormalizer::analyzeXhtmlText(resource->GetText());
+    const auto book = m_Book;
+    ParagraphBatch<BuiltinPlugins::BrParagraphNormalizer> batch;
+    if (!batch.prepare(this, book->GetFolderKeeper()->GetResourceTypeList<HTMLResource>(true), true)
+        || m_Book != book) {
+        ShowMessageOnStatusBar(tr("Paragraph analysis cancelled or the book changed."));
+        return false;
+    }
+    for (int i = 0; i < batch.sources.size(); ++i) {
+        ++checked;
+        HTMLResource *resource = batch.sources.at(i).resource;
+        const QString &bookpath = batch.sources.at(i).bookpath;
+        const auto &analysis = batch.analyses.at(i);
 
         if (analysis.safeToNormalize) {
-            plan << PlanEntry{resource, bookpath, analysis};
+            plan << PlanEntry{resource, bookpath};
             total_paragraphs += analysis.candidateParagraphs;
             results << ValidationResult(ValidationResult::ResType_Warn, bookpath, -1, -1, analysis.message);
         } else if (analysis.candidate) {
@@ -1502,7 +1542,6 @@ bool MainWindow::NormalizeAllBrParagraphs()
             results << ValidationResult(ValidationResult::ResType_Info, bookpath, -1, -1, analysis.message);
         }
     }
-    QApplication::restoreOverrideCursor();
 
     results << ValidationResult(ValidationResult::ResType_Info, QString(), -1, -1,
                                 tr("BR paragraph normalization dry-run completed. Checked %1 XHTML files, %2 files are auto-safe, %3 files require manual review, %4 files were skipped, estimated %5 auto-safe paragraphs.")
@@ -1538,6 +1577,10 @@ bool MainWindow::NormalizeAllBrParagraphs()
     }
 
     ShowMessageOnStatusBar(tr("Creating checkpoint before BR paragraph normalization..."));
+    if (book != m_Book || !ParagraphSourcesMatch(batch.sources)) {
+        ShowMessageOnStatusBar(tr("The book changed during analysis. No paragraphs were updated."));
+        return false;
+    }
     if (!RepoCommit()) {
         results << ValidationResult(ValidationResult::ResType_Error, QString(), -1, -1,
                                     tr("BR paragraph normalization cancelled: checkpoint failed. No XHTML files were changed."));
@@ -1549,23 +1592,21 @@ bool MainWindow::NormalizeAllBrParagraphs()
     results << ValidationResult(ValidationResult::ResType_Info, QString(), -1, -1,
                                 tr("BR paragraph normalization: checkpoint saved before batch changes. Use Checkpoints to restore; batch resource writes are not available in Code View undo."));
 
+    if (book != m_Book || !ParagraphSourcesMatch(batch.sources)) {
+        ShowMessageOnStatusBar(tr("The book changed before applying the results."));
+        return false;
+    }
     int changed = 0;
     int unchanged = 0;
     int failed = 0;
     ContentTab* current_tab = GetCurrentContentTab();
     Resource* current_resource = current_tab ? current_tab->GetLoadedResource() : nullptr;
 
-    QApplication::setOverrideCursor(Qt::WaitCursor);
-    foreach(const PlanEntry& entry, plan) {
-        HTMLResource* resource = entry.resource;
-        if (!resource) {
-            continue;
-        }
-
-        resource->InitialLoad();
-        const BuiltinPlugins::BrParagraphNormalizer::NormalizeResult normalize_result =
-            BuiltinPlugins::BrParagraphNormalizer::normalizeXhtmlText(resource->GetText());
-
+    for (int i = 0; i < plan.size(); ++i) {
+        const PlanEntry &entry = plan.at(i);
+        HTMLResource *resource = entry.resource;
+        if (!resource) return false;
+        const auto &normalize_result = batch.outputs.at(i);
         foreach(const QString& message, normalize_result.messages) {
             results << ValidationResult(normalize_result.ok ?
                                             ValidationResult::ResType_Info :
@@ -1597,7 +1638,6 @@ bool MainWindow::NormalizeAllBrParagraphs()
         results << ValidationResult(ValidationResult::ResType_Info, entry.bookpath, -1, -1,
                                     tr("BR paragraph normalization: XHTML file was updated."));
     }
-    QApplication::restoreOverrideCursor();
 
     if (changed > 0 && m_Book) {
         m_Book->SetModified();
@@ -1621,7 +1661,6 @@ bool MainWindow::AnalyzeKfxParagraphs()
 {
     SaveTabData();
 
-    QApplication::setOverrideCursor(Qt::WaitCursor);
     QList<ValidationResult> results;
     int checked = 0;
     int auto_candidates = 0;
@@ -1632,23 +1671,21 @@ bool MainWindow::AnalyzeKfxParagraphs()
     if (!m_Book || !m_Book->GetFolderKeeper()) {
         results << ValidationResult(ValidationResult::ResType_Error, QString(), -1, -1,
                                     tr("KFX paragraph analysis: no EPUB is currently loaded."));
-        QApplication::restoreOverrideCursor();
         m_ValidationResultsView->LoadResults(results);
         return false;
     }
 
-    const QList<HTMLResource*> html_resources =
-        m_Book->GetFolderKeeper()->GetResourceTypeList<HTMLResource>(true);
-    foreach(HTMLResource* resource, html_resources) {
-        if (!resource) {
-            continue;
-        }
-
-        checked++;
-        resource->InitialLoad();
-        const QString bookpath = resource->GetRelativePath();
-        const BuiltinPlugins::KfxParagraphNormalizer::Analysis analysis =
-            BuiltinPlugins::KfxParagraphNormalizer::analyzeXhtmlText(resource->GetText());
+    const auto book = m_Book;
+    ParagraphBatch<BuiltinPlugins::KfxParagraphNormalizer> batch;
+    if (!batch.prepare(this, book->GetFolderKeeper()->GetResourceTypeList<HTMLResource>(true), false)
+        || m_Book != book) {
+        ShowMessageOnStatusBar(tr("Paragraph analysis cancelled or the book changed."));
+        return false;
+    }
+    for (int i = 0; i < batch.sources.size(); ++i) {
+        ++checked;
+        const QString &bookpath = batch.sources.at(i).bookpath;
+        const auto &analysis = batch.analyses.at(i);
 
         if (analysis.safeToNormalize) {
             auto_candidates++;
@@ -1670,7 +1707,6 @@ bool MainWindow::AnalyzeKfxParagraphs()
                                     .arg(manual_candidates)
                                     .arg(skipped)
                                     .arg(total_paragraphs));
-    QApplication::restoreOverrideCursor();
 
     m_ValidationResultsView->LoadResults(results);
     ShowMessageOnStatusBar((auto_candidates + manual_candidates) > 0 ?
@@ -1795,9 +1831,8 @@ bool MainWindow::NormalizeAllKfxParagraphs()
     }
 
     struct PlanEntry {
-        HTMLResource* resource = nullptr;
+        QPointer<HTMLResource> resource;
         QString bookpath;
-        BuiltinPlugins::KfxParagraphNormalizer::Analysis analysis;
     };
 
     QList<PlanEntry> plan;
@@ -1808,22 +1843,21 @@ bool MainWindow::NormalizeAllKfxParagraphs()
     int total_zero_spacers = 0;
     int total_gap_spacers = 0;
 
-    QApplication::setOverrideCursor(Qt::WaitCursor);
-    const QList<HTMLResource*> html_resources =
-        m_Book->GetFolderKeeper()->GetResourceTypeList<HTMLResource>(true);
-    foreach(HTMLResource* resource, html_resources) {
-        if (!resource) {
-            continue;
-        }
-
-        checked++;
-        resource->InitialLoad();
-        const QString bookpath = resource->GetRelativePath();
-        const BuiltinPlugins::KfxParagraphNormalizer::Analysis analysis =
-            BuiltinPlugins::KfxParagraphNormalizer::analyzeXhtmlText(resource->GetText());
+    const auto book = m_Book;
+    ParagraphBatch<BuiltinPlugins::KfxParagraphNormalizer> batch;
+    if (!batch.prepare(this, book->GetFolderKeeper()->GetResourceTypeList<HTMLResource>(true), true)
+        || m_Book != book) {
+        ShowMessageOnStatusBar(tr("Paragraph analysis cancelled or the book changed."));
+        return false;
+    }
+    for (int i = 0; i < batch.sources.size(); ++i) {
+        ++checked;
+        HTMLResource *resource = batch.sources.at(i).resource;
+        const QString &bookpath = batch.sources.at(i).bookpath;
+        const auto &analysis = batch.analyses.at(i);
 
         if (analysis.safeToNormalize) {
-            plan << PlanEntry{resource, bookpath, analysis};
+            plan << PlanEntry{resource, bookpath};
             total_paragraphs += analysis.candidateParagraphs;
             total_zero_spacers += analysis.zeroHeightSpacers;
             total_gap_spacers += analysis.gapSpacers;
@@ -1836,7 +1870,6 @@ bool MainWindow::NormalizeAllKfxParagraphs()
             results << ValidationResult(ValidationResult::ResType_Info, bookpath, -1, -1, analysis.message);
         }
     }
-    QApplication::restoreOverrideCursor();
 
     results << ValidationResult(ValidationResult::ResType_Info, QString(), -1, -1,
                                 tr("KFX paragraph normalization dry-run completed. Checked %1 XHTML files, %2 files are auto-safe, %3 files require manual review, %4 files were skipped, estimated %5 auto-safe paragraphs. Will remove %6 0-height spacer p elements and preserve %7 spacing p elements.")
@@ -1879,6 +1912,10 @@ bool MainWindow::NormalizeAllKfxParagraphs()
     }
 
     ShowMessageOnStatusBar(tr("Creating checkpoint before KFX paragraph normalization..."));
+    if (book != m_Book || !ParagraphSourcesMatch(batch.sources)) {
+        ShowMessageOnStatusBar(tr("The book changed during analysis. No paragraphs were updated."));
+        return false;
+    }
     if (!RepoCommit()) {
         results << ValidationResult(ValidationResult::ResType_Error, QString(), -1, -1,
                                     tr("KFX paragraph normalization cancelled: checkpoint failed. No XHTML files were changed."));
@@ -1890,23 +1927,21 @@ bool MainWindow::NormalizeAllKfxParagraphs()
     results << ValidationResult(ValidationResult::ResType_Info, QString(), -1, -1,
                                 tr("KFX paragraph normalization: checkpoint saved before batch changes. Use Checkpoints to restore; batch resource writes are not available in Code View undo."));
 
+    if (book != m_Book || !ParagraphSourcesMatch(batch.sources)) {
+        ShowMessageOnStatusBar(tr("The book changed before applying the results."));
+        return false;
+    }
     int changed = 0;
     int unchanged = 0;
     int failed = 0;
     ContentTab* current_tab = GetCurrentContentTab();
     Resource* current_resource = current_tab ? current_tab->GetLoadedResource() : nullptr;
 
-    QApplication::setOverrideCursor(Qt::WaitCursor);
-    foreach(const PlanEntry& entry, plan) {
-        HTMLResource* resource = entry.resource;
-        if (!resource) {
-            continue;
-        }
-
-        resource->InitialLoad();
-        const BuiltinPlugins::KfxParagraphNormalizer::NormalizeResult normalize_result =
-            BuiltinPlugins::KfxParagraphNormalizer::normalizeXhtmlText(resource->GetText());
-
+    for (int i = 0; i < plan.size(); ++i) {
+        const PlanEntry &entry = plan.at(i);
+        HTMLResource *resource = entry.resource;
+        if (!resource) return false;
+        const auto &normalize_result = batch.outputs.at(i);
         foreach(const QString& message, normalize_result.messages) {
             results << ValidationResult(normalize_result.ok ?
                                             ValidationResult::ResType_Info :
@@ -1941,7 +1976,6 @@ bool MainWindow::NormalizeAllKfxParagraphs()
         results << ValidationResult(ValidationResult::ResType_Info, entry.bookpath, -1, -1,
                                     tr("KFX paragraph normalization: XHTML file was updated."));
     }
-    QApplication::restoreOverrideCursor();
 
     if (changed > 0 && m_Book) {
         m_Book->SetModified();
@@ -1965,7 +1999,6 @@ bool MainWindow::AnalyzeBookLiveParagraphs()
 {
     SaveTabData();
 
-    QApplication::setOverrideCursor(Qt::WaitCursor);
     QList<ValidationResult> results;
     int checked = 0;
     int auto_candidates = 0;
@@ -1976,22 +2009,21 @@ bool MainWindow::AnalyzeBookLiveParagraphs()
     if (!m_Book || !m_Book->GetFolderKeeper()) {
         results << ValidationResult(ValidationResult::ResType_Error, QString(), -1, -1,
                                     tr("BookLive paragraph analysis: no EPUB is currently loaded."));
-        QApplication::restoreOverrideCursor();
         m_ValidationResultsView->LoadResults(results);
         return false;
     }
 
-    const QList<HTMLResource*> resources =
-        m_Book->GetFolderKeeper()->GetResourceTypeList<HTMLResource>(true);
-    foreach(HTMLResource* resource, resources) {
-        if (!resource) {
-            continue;
-        }
-        checked++;
-        resource->InitialLoad();
-        const QString bookpath = resource->GetRelativePath();
-        const BuiltinPlugins::BookLiveParagraphNormalizer::Analysis analysis =
-            BuiltinPlugins::BookLiveParagraphNormalizer::analyzeXhtmlText(resource->GetText());
+    const auto book = m_Book;
+    ParagraphBatch<BuiltinPlugins::BookLiveParagraphNormalizer> batch;
+    if (!batch.prepare(this, book->GetFolderKeeper()->GetResourceTypeList<HTMLResource>(true), false)
+        || m_Book != book) {
+        ShowMessageOnStatusBar(tr("Paragraph analysis cancelled or the book changed."));
+        return false;
+    }
+    for (int i = 0; i < batch.sources.size(); ++i) {
+        ++checked;
+        const QString &bookpath = batch.sources.at(i).bookpath;
+        const auto &analysis = batch.analyses.at(i);
         if (analysis.safeToNormalize) {
             auto_candidates++;
             total_leaves += analysis.convertibleLeaves;
@@ -2007,7 +2039,6 @@ bool MainWindow::AnalyzeBookLiveParagraphs()
                                         analysis.message);
         }
     }
-    QApplication::restoreOverrideCursor();
 
     results << ValidationResult(
         ValidationResult::ResType_Info, QString(), -1, -1,
@@ -2140,9 +2171,8 @@ bool MainWindow::NormalizeAllBookLiveParagraphs()
     }
 
     struct PlanEntry {
-        HTMLResource* resource = nullptr;
+        QPointer<HTMLResource> resource;
         QString bookpath;
-        BuiltinPlugins::BookLiveParagraphNormalizer::Analysis analysis;
     };
     QList<PlanEntry> plan;
     int checked = 0;
@@ -2152,20 +2182,20 @@ bool MainWindow::NormalizeAllBookLiveParagraphs()
     int total_spacers = 0;
     int total_wrapped = 0;
 
-    QApplication::setOverrideCursor(Qt::WaitCursor);
-    const QList<HTMLResource*> resources =
-        m_Book->GetFolderKeeper()->GetResourceTypeList<HTMLResource>(true);
-    foreach(HTMLResource* resource, resources) {
-        if (!resource) {
-            continue;
-        }
-        checked++;
-        resource->InitialLoad();
-        const QString bookpath = resource->GetRelativePath();
-        const BuiltinPlugins::BookLiveParagraphNormalizer::Analysis analysis =
-            BuiltinPlugins::BookLiveParagraphNormalizer::analyzeXhtmlText(resource->GetText());
+    const auto book = m_Book;
+    ParagraphBatch<BuiltinPlugins::BookLiveParagraphNormalizer> batch;
+    if (!batch.prepare(this, book->GetFolderKeeper()->GetResourceTypeList<HTMLResource>(true), true)
+        || m_Book != book) {
+        ShowMessageOnStatusBar(tr("Paragraph analysis cancelled or the book changed."));
+        return false;
+    }
+    for (int i = 0; i < batch.sources.size(); ++i) {
+        ++checked;
+        HTMLResource *resource = batch.sources.at(i).resource;
+        const QString &bookpath = batch.sources.at(i).bookpath;
+        const auto &analysis = batch.analyses.at(i);
         if (analysis.safeToNormalize) {
-            plan << PlanEntry { resource, bookpath, analysis };
+            plan << PlanEntry{resource, bookpath};
             total_leaves += analysis.convertibleLeaves;
             total_spacers += analysis.spacerBrLeaves;
             total_wrapped += analysis.wrappedBlockLeaves;
@@ -2181,7 +2211,6 @@ bool MainWindow::NormalizeAllBookLiveParagraphs()
                                         analysis.message);
         }
     }
-    QApplication::restoreOverrideCursor();
 
     results << ValidationResult(
         ValidationResult::ResType_Info, QString(), -1, -1,
@@ -2225,6 +2254,10 @@ bool MainWindow::NormalizeAllBookLiveParagraphs()
     }
 
     ShowMessageOnStatusBar(tr("Creating checkpoint before BookLive paragraph normalization..."));
+    if (book != m_Book || !ParagraphSourcesMatch(batch.sources)) {
+        ShowMessageOnStatusBar(tr("The book changed during analysis. No paragraphs were updated."));
+        return false;
+    }
     if (!RepoCommit()) {
         results << ValidationResult(
             ValidationResult::ResType_Error, QString(), -1, -1,
@@ -2239,20 +2272,20 @@ bool MainWindow::NormalizeAllBookLiveParagraphs()
         tr("BookLive paragraph normalization: checkpoint saved before batch changes. Use Checkpoints "
            "to restore; batch resource writes are not available in Code View undo."));
 
+    if (book != m_Book || !ParagraphSourcesMatch(batch.sources)) {
+        ShowMessageOnStatusBar(tr("The book changed before applying the results."));
+        return false;
+    }
     int changed = 0;
     int unchanged = 0;
     int failed = 0;
     ContentTab* current_tab = GetCurrentContentTab();
     Resource* current_resource = current_tab ? current_tab->GetLoadedResource() : nullptr;
-    QApplication::setOverrideCursor(Qt::WaitCursor);
-    foreach(const PlanEntry& entry, plan) {
-        HTMLResource* resource = entry.resource;
-        if (!resource) {
-            continue;
-        }
-        resource->InitialLoad();
-        const BuiltinPlugins::BookLiveParagraphNormalizer::NormalizeResult normalize_result =
-            BuiltinPlugins::BookLiveParagraphNormalizer::normalizeXhtmlText(resource->GetText());
+    for (int i = 0; i < plan.size(); ++i) {
+        const PlanEntry &entry = plan.at(i);
+        HTMLResource *resource = entry.resource;
+        if (!resource) return false;
+        const auto &normalize_result = batch.outputs.at(i);
         foreach(const QString& message, normalize_result.messages) {
             results << ValidationResult(normalize_result.ok
                                             ? ValidationResult::ResType_Info
@@ -2282,7 +2315,6 @@ bool MainWindow::NormalizeAllBookLiveParagraphs()
         results << ValidationResult(ValidationResult::ResType_Info, entry.bookpath, -1, -1,
                                     tr("BookLive paragraph normalization: XHTML file was updated."));
     }
-    QApplication::restoreOverrideCursor();
     if (changed > 0 && m_Book) {
         m_Book->SetModified();
     }

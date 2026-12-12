@@ -93,7 +93,9 @@ require(
     "CSS content must be captured for preview, replanning, and final conflict checks",
 )
 require(
-    "QProgressDialog" in main_ext and "progress.wasCanceled()" in main_ext,
+    "BookTaskProgress::forWindow(parent, label)" in main_ext
+    and "plan.cancelled = true;" in main_ext
+    and "DivPlan::buildCmoa(inputs, options, progress)" in main_ext,
     "analysis must expose cancellable progress",
 )
 require(

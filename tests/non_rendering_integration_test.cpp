@@ -20,6 +20,9 @@
 
 #include "Misc/WatchedFile.h"
 
+#include "MainUI/BookTaskProgress.h"
+#include "BuiltinPlugins/BrParagraphNormalizer.h"
+
 namespace {
 void require(bool ok, const char *message)
 {
@@ -208,6 +211,37 @@ void watchedFiles(const QString &root)
     loop.exec();
     require(delivered && !stale, "Watcher failed or called back after owner destruction");
 }
+
+void taskCancellation()
+{
+    auto dispatch = BookTaskProgress::forWindow(nullptr, "Test job");
+    QThread *gui = QThread::currentThread();
+    bool background = false;
+    int staged = 0;
+    bool rejected = false;
+    QTimer closer;
+    QObject::connect(&closer, &QTimer::timeout, [&] {
+        if (auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget())) {
+            rejected = true;
+            dialog->reject();
+        }
+    });
+    closer.start(25);
+    bool completed = dispatch([&](const BuiltinPlugins::BookTask::Progress &progress) {
+        background = QThread::currentThread() != gui;
+        for (int i = 0; i < 400; ++i) {
+            if (!progress(i, 400)) return;
+            BuiltinPlugins::BrParagraphNormalizer::analyzeXhtmlText("<html><body>x<br/>y</body></html>");
+            ++staged;
+            QThread::msleep(5);
+        }
+    });
+    closer.stop();
+    require(background && rejected && !completed && staged > 0 && staged < 400, "Background cancel failed");
+    require(dispatch([&](const BuiltinPlugins::BookTask::Progress &progress) {
+        if (progress(0, 1)) staged = 400;
+    }) && staged == 400, "A cancelled job contaminated the next run");
+}
 }
 
 int main(int argc, char **argv)
@@ -222,6 +256,7 @@ int main(int argc, char **argv)
         spelling();
         searches(scratch.path());
         watchedFiles(scratch.path());
+        taskCancellation();
     } catch (const std::exception &error) {
         qCritical("%s", error.what());
         return 1;
