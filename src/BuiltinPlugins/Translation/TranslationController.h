@@ -109,6 +109,7 @@ private:
     struct ParsedResource { QByteArray digest; TextResult document; };
     TextResult parsedResource(const QString &id);
     void invalidateContext();
+    void invalidateGlossaryReviews(const QJsonArray &previous);
     void beginPhase();
     void dispatch();
     void receive(Work work, SigilAgent::ModelTurn turn);

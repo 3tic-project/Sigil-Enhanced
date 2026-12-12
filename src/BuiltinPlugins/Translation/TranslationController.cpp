@@ -123,6 +123,40 @@ TextResult TranslationController::parsedResource(const QString &id)
     return document;
 }
 
+void TranslationController::invalidateGlossaryReviews(const QJsonArray &previous)
+{
+    // matchingTerms sends mappings and aliases to reviewers, never glossary notes.
+    // Compare by source so reordering the glossary leaves completed reviews intact.
+    QHash<QString, QJsonObject> old;
+    for (const auto &row : previous) {
+        auto term = row.toObject();
+        term.remove("note");
+        old.insert(term.value("source").toString(), term);
+    }
+    QSet<QString> changed;
+    const auto collect = [&changed](const QJsonObject &term) {
+        if (term.isEmpty()) return;
+        changed.insert(term.value("source").toString());
+        for (const auto &alias : term.value("aliases").toArray()) changed.insert(alias.toString());
+    };
+    for (const auto &row : m_terms) {
+        auto term = row.toObject();
+        term.remove("note");
+        const auto prior = old.take(term.value("source").toString());
+        if (term == prior) continue;
+        collect(prior);
+        collect(term);
+    }
+    for (const auto &term : std::as_const(old)) collect(term);
+    if (changed.isEmpty()) return;
+    for (auto &unit : m_units) {
+        if (!unit.reviewed) continue;
+        for (const auto &surface : std::as_const(changed)) {
+            if (unit.paragraph.text.contains(surface)) { unit.reviewed = false; break; }
+        }
+    }
+}
+
 void TranslationController::invalidateContext()
 {
     ++m_contextRevision; m_cache.clear(); m_termMatches.clear();
@@ -1008,13 +1042,15 @@ TranslationController::Result TranslationController::context(const QJsonObject &
             const auto prior = args.value("replace_glossary").toBool() ? QJsonArray{} : m_terms;
             const auto merged = mergeTerms(prior, manual, true);
             if (merged.size() > 10000) return Result::error("INVALID_GLOSSARY", tr("Too many glossary entries"));
+            const auto previous = m_terms;
             m_terms = unifyAliases(merged);
+            invalidateGlossaryReviews(previous);
         } else if (kind == QLatin1String("memory") && value.isString()) m_memory = value.toString().left(8000);
         else if (kind == QLatin1String("plan") && value.isObject()) {
             m_plan = value.toObject();
             if (m_plan.contains("style")) m_style = m_plan.value("style").toString().left(2000);
         } else return Result::error("INVALID_CONTEXT", tr("Use plan object, memory string or glossary array"));
-        for (auto &unit : m_units) unit.reviewed = false;
+        if (kind != "glossary") for (auto &unit : m_units) unit.reviewed = false;
         const auto nextFile = recoveryPath();
         if (m_recoveryFile != nextFile) m_progressLock.reset();
         m_recoveryFile = nextFile;
@@ -1044,21 +1080,10 @@ TranslationController::Result TranslationController::revise(const QJsonObject &a
     if (args.contains("terms")) {
         QString error; const auto terms = normalizeTerms(args.value("terms"), &error);
         if (!error.isEmpty()) return Result::error("INVALID_GLOSSARY", error);
-        for (const auto &term : terms) {
-            auto object = term.toObject();
-            const QString source = object.value("source").toString();
-            focus.append(source);
-            for (const auto &alias : object.value("aliases").toArray()) if (!focus.contains(alias)) focus.append(alias);
-            bool found = false;
-            for (int i = 0; i < m_terms.size(); ++i) {
-                if (m_terms.at(i).toObject().value("source").toString() == source) {
-                    auto aliases = object.value("aliases").toArray();
-                    for (const auto &alias : m_terms.at(i).toObject().value("aliases").toArray()) if (!aliases.contains(alias)) aliases.append(alias);
-                    object["aliases"] = aliases; m_terms[i] = object; found = true; break;
-                }
-            }
-            if (!found) m_terms.append(object);
-        }
+        const auto previous = m_terms;
+        const auto merged = mergeTerms(m_terms, terms, true);
+        if (merged.size() > 10000) return Result::error("INVALID_GLOSSARY", tr("Too many glossary entries"));
+        m_terms = merged;
         // Include reverse aliases and carry an explicit correction to every
         // spelling of that same entity, without substring-based identity.
         for (const auto &cluster : relatedTermGroups(m_terms, 0)) {
@@ -1077,6 +1102,7 @@ TranslationController::Result TranslationController::revise(const QJsonObject &a
                 }
             }
         }
+        invalidateGlossaryReviews(previous);
         invalidateContext();
     }
     m_cache.clear();

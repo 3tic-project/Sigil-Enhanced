@@ -266,6 +266,19 @@ int main(int argc, char **argv)
             {"review_flagged_only", true}}).ok && waitFor([&] { return !selective.running(); }), "selective review");
         require(reviewed.load() == 1 && selective.status().value("reviewed") == 1
             && selective.status().value("translated") == 3, "selective review must count only the flagged paragraph");
+        auto term = [&](const QString &source, const QString &target, const QString &note) {
+            const QJsonObject row{{"source", source}, {"target", target}, {"note", note}};
+            return selective.context({{"kind", "glossary"}, {"action", "update"}, {"value", QJsonArray{row}}}).ok;
+        };
+        require(term("原段0", "姓名", "unrelated") && selective.status().value("reviewed") == 1,
+            "an unrelated glossary edit cleared a completed review");
+        require(term("原段1", "第二段", "initial") && selective.status().value("reviewed") == 0,
+            "a changed glossary mapping did not invalidate its review");
+        require(selective.run({{"stages", QJsonArray{"review"}}, {"review_flagged_only", true}}).ok
+            && waitFor([&] { return !selective.running(); }) && selective.status().value("reviewed") == 1,
+            "repeat selective review");
+        require(term("原段1", "第二段", "note only") && selective.status().value("reviewed") == 1,
+            "a note-only change invalidated review");
     }
     auto book = makeBook(300);
     TranslationController controller;
