@@ -131,6 +131,7 @@ public:
      *
      * @return A list of MatchInfo objects.
      */
+    int countMatches(const QString &text);
     QList<MatchInfo> getEveryMatchInfo(const QString &text);
     MatchInfo getFirstMatchInfo(const QString &text);
     MatchInfo getLastMatchInfo(const QString &text);
@@ -161,6 +162,8 @@ public:
     static bool isBuiltinFunction(const QString &function_name);
 
 private:
+    int match(const QString &text, PCRE2_SIZE offset);
+    int scan(const QString &text, QList<MatchInfo> *matches);
     MatchInfo generateMatchInfo(PCRE2_SIZE* ovector, int ovector_count);
 
     // Store if the pattern is valid.

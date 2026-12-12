@@ -32,8 +32,6 @@
 #include "Misc/SearchUtils.h"
 #include "sigil_constants.h"
 
-#define PCRE_NO_JIT 1
-
 // The maximum number of catpures that we will allow.
 const int PCRE_MAX_CAPTURE_GROUPS = 30;
 
@@ -66,7 +64,7 @@ SPCRE::SPCRE(const QString &patten)
         if (rc == 0) {
             m_mcontext = pcre2_match_context_create_16(NULL);
             m_jitstack = pcre2_jit_stack_create_16(32*1024, 1024*1024, NULL);
-            if (m_jitstack != NULL) {
+            if (m_mcontext && m_jitstack) {
                 pcre2_jit_stack_assign_16(m_mcontext, NULL, m_jitstack);
             }
         }
@@ -113,6 +111,18 @@ SPCRE::~SPCRE()
     }
 #endif
 
+}
+
+int SPCRE::match(const QString &text, PCRE2_SIZE offset)
+{
+    // pcre2_match also handles builds and patterns without JIT support.
+    int rc = pcre2_match_16(m_re, text.utf16(), text.length(), offset,
+                            PCRE2_NOTEMPTY, m_matchdata, m_mcontext);
+    if (rc == PCRE2_ERROR_JIT_STACKLIMIT) {
+        rc = pcre2_match_16(m_re, text.utf16(), text.length(), offset,
+                            PCRE2_NOTEMPTY | PCRE2_NO_JIT, m_matchdata, m_mcontext);
+    }
+    return rc;
 }
 
 bool SPCRE::isValid()
@@ -170,56 +180,32 @@ QStringList SPCRE::getCaptureNames() const
     return PCRE2Helpers::CaptureNames(m_re);
 }
 
+int SPCRE::scan(const QString &text, QList<MatchInfo> *matches)
+{
+    if (!m_re || text.isEmpty()) return 0;
+    const int captures = qMin(getCaptureSubpatternCount(), PCRE_MAX_CAPTURE_GROUPS);
+    PCRE2_SIZE offset = 0;
+    int count = 0;
+    while (match(text, offset) >= 0) {
+        auto *ovector = pcre2_get_ovector_pointer_16(m_matchdata);
+        if (ovector[0] >= ovector[1] || ovector[1] <= offset) break;
+        if (matches) matches->append(generateMatchInfo(ovector, captures));
+        ++count;
+        offset = ovector[1];
+    }
+    return count;
+}
+
+int SPCRE::countMatches(const QString &text)
+{
+    return scan(text, nullptr);
+}
+
 QList<SPCRE::MatchInfo> SPCRE::getEveryMatchInfo(const QString &text)
 {
-    // This function is very similar to getNextMatchInfo but we don't
-    // want to put a call to getNextMatchInfo in a loop because it allocates
-    // a new ovector. We want to avoid this and only do one allocation so we
-    // reuse the logic and put the call to generateMatchInfo in the loop.
-    QList<SPCRE::MatchInfo> info;
-
-    if (m_re == NULL || text.isEmpty()) {
-        return info;
-    }
-
-    int rc = 0;
-
-    PCRE2_SIZE * ovector = NULL;
-
-    // Set the size of the array based on the number of capture subpatterns
-    // if it does not exceed our maximum size.
-    int ovector_count = getCaptureSubpatternCount();
-
-    if (ovector_count > PCRE_MAX_CAPTURE_GROUPS) {
-        ovector_count = PCRE_MAX_CAPTURE_GROUPS;
-    }
-
-    // We keep track of the last offsets as we move though the string matching
-    // sub strings.
-    unsigned int last_offset[2] = {0};
-    bool done = false;
-    
-    // Run until no matches are found.
-    do {
-
-        rc = pcre2_match_16(m_re, text.utf16(), text.length(), last_offset[1], PCRE2_NOTEMPTY, m_matchdata, m_mcontext);
-
-        // NOTE: until a call to pcre2_match_16 happens even through m_matchdata exists
-        // and the ovector count is known, the pcre2_get_ovector_pointer returns a pointer
-        // to invalid ovector data
-        ovector = pcre2_get_ovector_pointer_16(m_matchdata);
-
-        done = (ovector[1] == last_offset[1]) || (ovector[0] >= ovector[1]);
-
-        last_offset[0] = (unsigned int)ovector[0];
-        last_offset[1] = (unsigned int)ovector[1];
-
-        if (rc >= 0 && ovector[0] != ovector[1] && ovector[0] < ovector[1]) {
-            info.append(generateMatchInfo(ovector, ovector_count));
-        }
-    } while (rc >= 0 && !done);
-    
-    return info;
+    QList<MatchInfo> matches;
+    scan(text, &matches);
+    return matches;
 }
 
 SPCRE::MatchInfo SPCRE::getFirstMatchInfo(const QString &text)
@@ -248,7 +234,7 @@ SPCRE::MatchInfo SPCRE::getFirstMatchInfo(const QString &text)
     // MSVC doesn't support it.
     // int *ovector = new int[ovector_size];
     // memset(ovector, 0, sizeof(int)*ovector_size);
-    rc = pcre2_match_16(m_re, text.utf16(), text.length(), 0, PCRE2_NOTEMPTY, m_matchdata, m_mcontext);
+    rc = match(text, 0);
     PCRE2_SIZE * ovector = pcre2_get_ovector_pointer_16(m_matchdata);
 
     if (rc >= 0 && ovector[0] != ovector[1]) {

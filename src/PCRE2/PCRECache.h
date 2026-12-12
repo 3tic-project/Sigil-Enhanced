@@ -31,7 +31,7 @@
 #include "PCRE2/SPCRE.h"
 
 /**
- * Singleton. A cache of SPCRE regular expression objects.
+ * Per-thread cache of SPCRE regular expression objects.
  *
  * The SPCRE's are cached to improve performance.
  */
@@ -40,7 +40,8 @@ class PCRECache
 
 public:
     static PCRECache& instance() {
-        static PCRECache the_instance;
+        // Match data, the JIT stack and QCache eviction are mutable.
+        static thread_local PCRECache the_instance;
         return the_instance;
     }
 
