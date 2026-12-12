@@ -28456,5 +28456,49 @@ Continue using the requested filename?</source>
         <source>Wait for in-flight batches before formatting</source>
         <translation>请等正在处理的批次完成后再整理格式</translation>
     </message>
+    <message>
+        <source>Book changed after preparation</source>
+        <translation>准备完成后书籍已被修改</translation>
+    </message>
+    <message>
+        <source>Cannot persist translation progress</source>
+        <translation>无法保存翻译进度</translation>
+    </message>
+    <message>
+        <source>Cannot remove translation snapshot</source>
+        <translation>无法删除翻译快照</translation>
+    </message>
+    <message>
+        <source>No local translation recovery directory</source>
+        <translation>未设置本地翻译恢复目录</translation>
+    </message>
+    <message>
+        <source>No valid translation snapshot for this scope</source>
+        <translation>当前范围没有有效的翻译快照</translation>
+    </message>
+    <message>
+        <source>Prepare the matching scope and resume its full translation</source>
+        <translation>请先准备与快照匹配的范围，再恢复整个范围的翻译</translation>
+    </message>
+    <message>
+        <source>Preview supports translation only and up to ten paragraphs</source>
+        <translation>试译仅支持翻译阶段，最多 10 段</translation>
+    </message>
+    <message>
+        <source>Resume or explicitly remove the existing translation snapshot</source>
+        <translation>请从已有快照继续翻译，或明确要求删除该快照</translation>
+    </message>
+    <message>
+        <source>Too many glossary entries</source>
+        <translation>术语表条目过多</translation>
+    </message>
+    <message>
+        <source>Translation recovery snapshot could not be written</source>
+        <translation>无法写入翻译恢复快照</translation>
+    </message>
+    <message>
+        <source>Translation snapshot is in use</source>
+        <translation>翻译快照正在使用中</translation>
+    </message>
 </context>
 </TS>

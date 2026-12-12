@@ -28446,5 +28446,49 @@ Continue using the requested filename?</source>
         <source>Wait for in-flight batches before formatting</source>
         <translation>実行中のバッチの完了後に、書式を調整してください</translation>
     </message>
+    <message>
+        <source>Book changed after preparation</source>
+        <translation>準備後に書籍が変更されました</translation>
+    </message>
+    <message>
+        <source>Cannot persist translation progress</source>
+        <translation>翻訳の進捗を保存できません</translation>
+    </message>
+    <message>
+        <source>Cannot remove translation snapshot</source>
+        <translation>翻訳のスナップショットを削除できません</translation>
+    </message>
+    <message>
+        <source>No local translation recovery directory</source>
+        <translation>翻訳の復元用フォルダーが設定されていません</translation>
+    </message>
+    <message>
+        <source>No valid translation snapshot for this scope</source>
+        <translation>この範囲に有効な翻訳スナップショットがありません</translation>
+    </message>
+    <message>
+        <source>Prepare the matching scope and resume its full translation</source>
+        <translation>スナップショットと同じ範囲を準備してから、範囲全体の翻訳を再開してください</translation>
+    </message>
+    <message>
+        <source>Preview supports translation only and up to ten paragraphs</source>
+        <translation>試し訳では翻訳のみを実行でき、上限は 10 段落です</translation>
+    </message>
+    <message>
+        <source>Resume or explicitly remove the existing translation snapshot</source>
+        <translation>既存のスナップショットから翻訳を再開するか、削除を明示的に指定してください</translation>
+    </message>
+    <message>
+        <source>Too many glossary entries</source>
+        <translation>用語集の項目が多すぎます</translation>
+    </message>
+    <message>
+        <source>Translation recovery snapshot could not be written</source>
+        <translation>翻訳の復元用スナップショットを書き込めませんでした</translation>
+    </message>
+    <message>
+        <source>Translation snapshot is in use</source>
+        <translation>翻訳スナップショットは使用中です</translation>
+    </message>
 </context>
 </TS>
