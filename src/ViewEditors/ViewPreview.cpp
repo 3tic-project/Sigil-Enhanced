@@ -22,7 +22,8 @@
 
 #include <QEvent>
 #include <QEventLoop>
-#include <QDeadlineTimer>
+#include <QEventLoop>
+#include <QPointer>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QTimer>
@@ -72,41 +73,24 @@ const QString SET_PREVIEW_COLORS =
     "document.body.style.color=\"%2\";";
 
 
-struct JSResult {
-  QVariant res;
-  bool     finished;
-  JSResult() : res(QVariant("")), finished(false) {}
-  JSResult(JSResult * pRes) : res(pRes->res),  finished(pRes->finished) {}
-  ~JSResult() { }
-  bool isFinished() { return finished; }
-};
-
-struct SetJavascriptResultFunctor {
-    JSResult * pres;
-    SetJavascriptResultFunctor(JSResult * pres) : pres(pres) {}
-    void operator()(const QVariant &result) {
-        pres->res.setValue(result);
-        pres->finished = true;
-        DBG qDebug() << "javascript done";
-    }
-};
-
-struct HTMLResult {
-   QString res;
-   bool finished;
-   HTMLResult() : res(QString("")), finished(false) {}
-   HTMLResult(HTMLResult * pRes) : res(pRes->res),  finished(pRes->finished) {}
-   bool isFinished() { return finished; }
- };
-
- struct SetToHTMLResultFunctor {
-     HTMLResult * pres;
-     SetToHTMLResultFunctor(HTMLResult * pres) : pres(pres) {}
-     void operator()(const QString &result) {
-         pres->res = result;
-         pres->finished = true;
-     }
- };
+// WebEngine can invoke a callback after timeout or during page destruction.
+// The loop is destroyed before the stack references and guards late results.
+template<class T, class Start>
+static T waitForPageResult(Start start)
+{
+    T result;
+    bool finished = false;
+    QEventLoop loop;
+    QTimer::singleShot(10000, &loop, &QEventLoop::quit);
+    start([guard = QPointer<QEventLoop>(&loop), &result, &finished](const T &value) {
+        if (!guard) return;
+        result = value;
+        finished = true;
+        guard->quit();
+    });
+    if (!finished) loop.exec(QEventLoop::ExcludeUserInputEvents);
+    return result;
+}
 
 ViewPreview::ViewPreview(QWidget *parent, bool setbackground)
     : QWebEngineView(parent),
@@ -315,44 +299,19 @@ void ViewPreview::ShowOverlay()
     m_overlay->show();
 }
 
-QString ViewPreview::GetHTML() const 
- {
-     HTMLResult * pres = new HTMLResult();
-     page()->toHtml(SetToHTMLResultFunctor(pres));
-     while(!pres->isFinished()) {
-         qApp->processEvents(QEventLoop::ExcludeUserInputEvents | QEventLoop::ExcludeSocketNotifiers, 100);
-     }
-     QString res = pres->res;
-     delete pres;
-     return res;
- }
-
+QString ViewPreview::GetHTML() const
+{
+    return waitForPageResult<QString>([this](auto callback) {
+        page()->toHtml(callback);
+    });
+}
 
 QVariant ViewPreview::EvaluateJavascript(const QString &javascript)
 {
-    DBG qDebug() << "EvaluateJavascript: " << m_isLoadFinished;
-
-    // do not try to evaluate javascripts with the page not loaded yet
-    if (!m_isLoadFinished) return QVariant();
-
-    JSResult * pres = new JSResult();
-    QDeadlineTimer deadline(10000);  // in milliseconds
-
-    DBG qDebug() << "evaluate javascript" << javascript;
-
-    page()->runJavaScript(javascript,QWebEngineScript::ApplicationWorld, SetJavascriptResultFunctor(pres));
-    while(!pres->isFinished() && (!deadline.hasExpired())) {
-        qApp->processEvents(QEventLoop::ExcludeUserInputEvents, 100);
-    }
-    QVariant res;
-    if (pres->isFinished()) {
-        res = pres->res;
-        delete pres;
-    } else {
-        qDebug() << "Error: VP EvaluateJavascript timed out";
-        qDebug() << "   ... intentionally leaking the JSResult structure";
-    }
-    return res;
+    if (!m_isLoadFinished) return {};
+    return waitForPageResult<QVariant>([this, &javascript](auto callback) {
+        page()->runJavaScript(javascript, QWebEngineScript::ApplicationWorld, callback);
+    });
 }
 
 void ViewPreview::DoJavascript(const QString &javascript)
@@ -383,12 +342,6 @@ void ViewPreview::GrabFocus()
 
 QList<ElementIndex> ViewPreview::GetCaretLocation()
 {
-#if 0
-    QDeadlineTimer deadline(1000);
-    while(!IsLoadingFinished() && (!deadline.hasExpired())) {
-        qApp->processEvents(QEventLoop::ExcludeUserInputEvents, 75);
-    }
-#endif
     // The location element hierarchy encoded in a string
     QString location_string = EvaluateJavascript(c_GetCaretLocation).toString();
     DBG qDebug() << "ViewPreview GetCaretLocation: " << location_string;

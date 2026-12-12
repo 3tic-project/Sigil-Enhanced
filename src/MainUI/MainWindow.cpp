@@ -143,7 +143,7 @@
 #include "Misc/CodepointNames.h"
 #include "EmbedPython/PythonRoutines.h"
 #include "Misc/SettingsStore.h"
-#include "Misc/SleepFunctions.h"
+#include <QEventLoop>
 #include "Misc/SpellCheck.h"
 #include "Misc/TempFolder.h"
 #include "Misc/WindowStartupPolicy.h"
@@ -718,11 +718,14 @@ bool MainWindow::Automate(const QStringList &commands)
                 msgBox.setText(tr("Validation tool found errors - Abort or Ignore?"));
                 msgBox.addButton(QMessageBox::Abort);
                 QPushButton * ignoreButton = msgBox.addButton(QMessageBox::Ignore);
-                bool button_clicked = false;
-                connect(&msgBox, &QMessageBox::buttonClicked, this, [this, &button_clicked]() { button_clicked = true; });
+                QEventLoop decision;
+                const auto originalBook = m_Book;
+                connect(&msgBox, &QDialog::finished, &decision, &QEventLoop::quit);
+                connect(qApp, &QCoreApplication::aboutToQuit, &decision, &QEventLoop::quit);
                 msgBox.show();
-                while(!button_clicked) { qApp->processEvents(); }
-                if (msgBox.clickedButton() != ignoreButton) {
+                // Leave the validation results accessible while the user decides.
+                if (msgBox.isVisible()) decision.exec();
+                if (msgBox.clickedButton() != ignoreButton || m_Book != originalBook) {
                     has_error = true;
                     ShowMessageOnStatusBar(tr("Aborted due to Validation Errors"));
                     break;
@@ -733,7 +736,6 @@ bool MainWindow::Automate(const QStringList &commands)
                 ShowMessageOnStatusBar(tr("Validation Tool Reported No Problems Found"));
             }
         }
-        qApp->processEvents();
         m_AutomateLog << "";
     }
     if (has_error) {
@@ -1940,7 +1942,7 @@ void MainWindow::runPlugin(QAction *action)
     if (!ExecutePluginByName(pname, false, PluginLogging::Origin::Menu, nullptr, nullptr, &error)) {
         Utility::DisplayStdErrorDialog(error.isEmpty() ? tr("Unable to start plugin.") : error);
     }
-    qApp->processEvents();
+    qApp->processEvents(QEventLoop::ExcludeUserInputEvents);
 }
 
 QList<Resource*>  MainWindow::GetBookBrowserSelectedResources() {
@@ -2274,9 +2276,16 @@ void MainWindow::OpenResourceAndWaitUntilLoaded(Resource *resource,
     if (!resource) return;
     OpenResource(resource, line_to_scroll_to, position_to_scroll_to, caret_location_to_scroll_to, fragment, precede_current_tab);
     const QPointer<ContentTab> tab(GetCurrentContentTab());
-    while (tab && !tab->GetResourceWasDeleted() && !tab->IsLoadingFinished()) {
-        qApp->processEvents();
-        SleepFunctions::msleep(100);
+    if (tab && !tab->GetResourceWasDeleted() && !tab->IsLoadingFinished()) {
+        QEventLoop loading;
+        QTimer poll;
+        connect(&poll, &QTimer::timeout, &loading, [&] {
+            if (!tab || tab->GetResourceWasDeleted() || tab->IsLoadingFinished()) loading.quit();
+        });
+        connect(tab, &QObject::destroyed, &loading, &QEventLoop::quit);
+        poll.start(20);
+        QTimer::singleShot(10000, &loading, &QEventLoop::quit);
+        loading.exec(QEventLoop::ExcludeUserInputEvents);
     }
 }
 
@@ -2558,6 +2567,11 @@ void MainWindow::resizeEvent(QResizeEvent *event)
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
+    // A non-modal validation prompt still has an automation frame on the stack.
+    if (m_UsingAutomate) {
+        event->ignore();
+        return;
+    }
     if (m_TranslationController) m_TranslationController->control({{"action", "stop"}});
     if (m_AgentController && m_AgentController->isRunning()) {
         m_CloseAfterAgentRun = true;
@@ -2706,7 +2720,7 @@ void MainWindow::Open()
             MainWindow *new_window = new MainWindow(filename);
             new_window->show();
             new_window->activateWindow();
-            qApp->processEvents();
+            qApp->processEvents(QEventLoop::ExcludeUserInputEvents);
 #else
             LoadFile(filename);
 #endif
@@ -2750,7 +2764,7 @@ void MainWindow::OpenRecentFile()
             MainWindow *new_window = new MainWindow(filename);
             new_window->show();
             new_window->activateWindow();
-            qApp->processEvents();
+            qApp->processEvents(QEventLoop::ExcludeUserInputEvents);
 
 #else
             LoadFile(filename);
@@ -3253,7 +3267,7 @@ void MainWindow::AddDroppedFiles(const QStringList& filepaths)
             if (last_window) {
                 last_window->activateWindow();
             }
-            qApp->processEvents();
+            qApp->processEvents(QEventLoop::ExcludeUserInputEvents);
             return;
         }
         if (msgbox.clickedButton() != add_button) {
@@ -4429,7 +4443,7 @@ void MainWindow::QuickLaunchPlugin(int i)
                 Utility::DisplayStdErrorDialog(
                     error.isEmpty() ? tr("Unable to start plugin.") : error);
             }
-            qApp->processEvents();
+            qApp->processEvents(QEventLoop::ExcludeUserInputEvents);
         }
     }
 }
@@ -4447,7 +4461,7 @@ void MainWindow::QuickLaunchAutomate(int i)
                 QString automatefile = Utility::DefinePrefsDir() + "/automate" + lname + ".txt";
                 RunAutomate(automatefile);
             }
-            qApp->processEvents();
+            qApp->processEvents(QEventLoop::ExcludeUserInputEvents);
         }
     }
 }
@@ -6488,7 +6502,7 @@ bool MainWindow::MaybeSaveDialogSaysProceed()
     // or else the process of closing/creating a new book will crash with Qt object errors.
     // Particularly a problem if open a large tab in Preview prior to the action
     // due to QWebInspector, QTimer timeouts etc
-    qApp->processEvents();
+    qApp->processEvents(QEventLoop::ExcludeUserInputEvents);
 
     if (isWindowModified()) {
         QMessageBox::StandardButton button_pressed;
