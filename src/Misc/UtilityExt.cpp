@@ -71,21 +71,20 @@ QString Utility::trimmed(const QString& text, const QString& chars) {
 
 //modified: used by correctOPF、walk direct files
 QStringList Utility::walkDirs(QString root) {
-    QDir* dirinfo = new QDir(root);
-    if (!dirinfo->exists()) {
+    if (!QDir(root).exists()) {
         return QStringList();
     }
     QStringList fileList, dirStack;
     dirStack.append(root);
     while (!dirStack.isEmpty()) {
         QString curDir = dirStack.takeLast();
-        dirinfo = new QDir(curDir);
-        foreach(QString filepath, dirinfo->entryList(QDir::Files)) {
-            fileList.append(dirinfo->absoluteFilePath(filepath));
+        const QDir dirinfo(curDir);
+        foreach(QString filepath, dirinfo.entryList(QDir::Files)) {
+            fileList.append(dirinfo.absoluteFilePath(filepath));
         }
-        foreach(QString dir, dirinfo->entryList(QDir::Dirs, QDir::Reversed)) {
+        foreach(QString dir, dirinfo.entryList(QDir::Dirs, QDir::Reversed)) {
             if (dir == "." || dir == "..") continue;
-            dirStack.append(dirinfo->absoluteFilePath(dir));
+            dirStack.append(dirinfo.absoluteFilePath(dir));
         }
     }
     return fileList;
