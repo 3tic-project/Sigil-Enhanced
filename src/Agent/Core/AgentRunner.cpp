@@ -946,6 +946,11 @@ AgentRunResult AgentRunner::continueTurn()
             const QByteArray fresh_tools = QJsonDocument(request.tools)
                 .toJson(QJsonDocument::Compact);
             bool prefix_drift = false;
+            // A successful explicit activation is a deliberate prefix boundary.
+            if (m_prefixPinned && (m_pinnedToolContext.value("active_groups") != request.toolContext.value("active_groups")
+                || m_pinnedToolContext.value("skills") != request.toolContext.value("skills"))) {
+                m_prefixPinned = false;
+            }
             const bool prefix_reused = m_prefixPinned;
             if (!m_prefixPinned) {
                 m_pinnedSystem = fresh_system;

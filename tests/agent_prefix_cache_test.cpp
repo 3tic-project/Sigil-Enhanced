@@ -303,5 +303,43 @@ int main()
     Require(messagePrefix(requests.at(1).messages, requests.at(0).messages.size() - 1)
                 == messagePrefix(requests.at(0).messages, requests.at(0).messages.size() - 1),
             "the second request must extend the first request ahead of the run tail");
+    ToolRegistry discovery;
+    registerBookTools(&discovery, &book, &session);
+    PromptAssembler::registerDiscoveryTools(&discovery, &book, [] { return AgentMode::Ask; });
+    AgentSession routed;
+    MockModelProvider model;
+    QList<ModelRequest> steps;
+    model.setScript([&steps](const ModelRequest &request) {
+        steps.append(request);
+        ModelTurn turn;
+        if (steps.size() < 3) {
+            ToolCall call;
+            call.id = QString::number(steps.size());
+            call.name = steps.size() == 1 ? "tools_enable_group" : "skill_load";
+            call.argumentsJson = steps.size() == 1 ? R"({"name":"proof"})" : R"({"name":"release-preflight"})";
+            turn.toolCalls.append(call);
+        } else turn.content = "done";
+        return turn;
+    });
+    AgentRunner routedRunner(&routed, &model, &discovery, &book, &policy, &gate, &cancellation);
+    routedRunner.setMode(AgentMode::Ask);
+    routedRunner.setModel("mock");
+    Require(routedRunner.runTurn("hello").state == AgentRunState::Completed && steps.size() == 3,
+            "discovery runner failed");
+    const auto schemas = [&](int i) { return QJsonDocument(steps.at(i).tools).toJson(); };
+    Require(!schemas(0).contains("proof_audit") && schemas(0).contains("tools_enable_group")
+            && steps.at(0).toolContext.value("saved_schema_bytes").toInt() > 0
+            && !steps.at(0).messages.first().content.contains("proof.audit scans")
+            && schemas(1).contains("proof_audit") && !schemas(1).contains("proof_apply")
+            && schemas(2).contains("preflight_run") && !schemas(2).contains("preflight_apply_fixes")
+            && steps.at(2).messages.first().content.contains("# Skill: release-preflight"),
+            "progressive activation must update pinned schemas and respect policy");
+    routedRunner.runTurn("continue");
+    Require(steps.last().messages.first().content.contains("# Skill: release-preflight"),
+            "loaded skill lost across a short follow-up");
+    routed.clear();
+    routedRunner.runTurn("hello");
+    Require(!steps.last().messages.first().content.contains("# Skill: release-preflight"),
+            "skill leaked into new session");
     return EXIT_SUCCESS;
 }

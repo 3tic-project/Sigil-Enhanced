@@ -225,7 +225,12 @@ book session 且没有活动运行时启用；换书或 New Session 后失效。
 
 每次模型请求只发送当前模式的权限策略允许调用的工具 schema。Ask 隐藏所有会改 Book 的工具；
 Plan 保留只读、transaction begin/preview/rollback 和可暂存预览的工具，但不发送 commit、
-checkpoint create/restore、`python.run` 及其他不能预览的写工具；Edit 与 Auto 继续发送完整目录。
+checkpoint create/restore、`python.run` 及其他不能预览的写工具。
+
+面板先提供核心工具，根据任务与 Skill 自动展开相关领域。模型可用 `tools.enable_group(name)` 挂载
+proof、paragraphs、toc、translation、plugin、preflight、typeset、layout、structure 或 python，
+或用 `skill.load(name)` 加载可用技能。下一次请求刷新前缀，随后继续复用。短追问可沿用最近三条用户消息范围内的技能，
+新建会话清空。调试信息用 `deferred_tools` 区分尚未展开的工具，用 `hidden_tools` 记录权限拒绝。
 过滤直接调用 Runner 随后用于执行工具的同一个 `PermissionPolicy`，避免请求目录和实际权限
 各写一套规则。
 

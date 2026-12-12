@@ -30,6 +30,7 @@ void AgentController::rebuildTools()
         registerTocTools(&m_tools, m_workspace, &m_cancellation);
         if (m_enableInteractiveTools) registerInteractionTools(&m_tools, &m_session, m_workspace);
         if (m_extraTools) m_extraTools(&m_tools);
+        PromptAssembler::registerDiscoveryTools(&m_tools, m_workspace, [this]() { return m_mode; });
     }
     m_runner = std::make_unique<AgentRunner>(
         &m_session, m_provider.get(), &m_tools, m_workspace, &m_policy, &m_gate, &m_cancellation);

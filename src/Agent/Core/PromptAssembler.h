@@ -25,7 +25,10 @@ class PermissionPolicy;
 class PromptAssembler
 {
 public:
-    QString systemPrompt(AgentMode mode, int runToolCallCeiling = -1) const;
+    static void registerDiscoveryTools(ToolRegistry *tools, IBookWorkspace *workspace,
+                                       std::function<AgentMode()> mode);
+    QString systemPrompt(AgentMode mode, int runToolCallCeiling = -1,
+                         const QStringList &groups = {"all"}) const;
     QString contextBlock(IBookWorkspace *workspace, const QStringList &handles) const;
     ModelRequest build(const AgentSession &session,
                        IBookWorkspace *workspace,

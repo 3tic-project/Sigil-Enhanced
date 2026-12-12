@@ -22,6 +22,34 @@ namespace SigilAgent
 namespace
 {
 
+QString groupFor(const QString &name)
+{
+    const auto prefix = name.section('.', 0, 0);
+    if (prefix == "proof" || prefix == "paragraphs" || prefix == "preflight" || prefix == "toc"
+        || prefix == "translation" || prefix == "plugin" || prefix == "python") return prefix;
+    if (prefix == "manuscript" || prefix == "template" || name == "content.typeset_from_manuscript"
+        || name == "content.fill_section") return "typeset";
+    if (prefix == "style" || prefix == "css" || prefix == "font" || prefix == "image") return "layout";
+    if (prefix == "content" || prefix == "spine" || prefix == "metadata" || prefix == "checkpoint"
+        || (prefix == "resource" && name != "resource.read_fragment" && name != "resource.patch_fragment"))
+        return "structure";
+    return {};
+}
+
+class DiscoveryTool final : public IAgentTool
+{
+public:
+    AgentToolDescriptor info;
+    std::function<ToolResult(const QString &)> activate;
+    AgentToolDescriptor descriptor() const override { return info; }
+    ToolResult execute(const QJsonObject &args) override
+    {
+        const auto name = args.value("name").toString();
+        if (args.size() != 1 || name.isEmpty()) return ToolResult::failure("INVALID_ARGUMENT", "Expected a name.");
+        return activate(name);
+    }
+};
+
 constexpr int kMaxAttachedSelectionLength = 4096;
 constexpr int kMaxAttachedSelectionCount = 8;
 constexpr int kMaxAttachedResourceCount = 60;
@@ -147,7 +175,36 @@ QString sessionStateBlock(const AgentSession *session)
 
 } // namespace
 
-QString PromptAssembler::systemPrompt(AgentMode mode, int run_tool_call_ceiling) const
+void PromptAssembler::registerDiscoveryTools(ToolRegistry *tools, IBookWorkspace *workspace,
+                                             std::function<AgentMode()> mode)
+{
+    for (bool skill : {false, true}) {
+        auto tool = std::make_unique<DiscoveryTool>();
+        tool->info.name = skill ? "skill.load" : "tools.enable_group";
+        tool->info.description = skill ? "Activate an available skill and its tools on the next request."
+                                       : "Enable a listed domain tool group on the next request.";
+        tool->info.inputSchema = {{"type", "object"}, {"required", QJsonArray{"name"}},
+            {"properties", QJsonObject{{"name", QJsonObject{{"type", "string"}}}}}, {"additionalProperties", false}};
+        tool->activate = [tools, workspace, mode, skill](const QString &name) {
+            QStringList allowed;
+            const auto currentMode = mode();
+            for (const auto &item : tools->descriptors()) {
+                if (PermissionPolicy().evaluate(currentMode, item) == PermissionAction::Deny) continue;
+                if (!skill && groupFor(item.name) == name) return ToolResult::success({{"group", name}});
+                allowed.append(item.name);
+            }
+            if (skill) {
+                const auto selection = selectAgentSkills(loadAgentSkills(), {}, workspace, allowed);
+                for (const auto &item : selection.availableSkills)
+                    if (item.name == name) return ToolResult::success({{"skill", name}});
+            }
+            return ToolResult::failure("UNAVAILABLE", "Choose a name from the current catalog.");
+        };
+        tools->add(std::move(tool));
+    }
+}
+
+QString PromptAssembler::systemPrompt(AgentMode mode, int run_tool_call_ceiling, const QStringList &groups) const
 {
     QString prompt = QStringLiteral(
         "You are Sigil Agent, a native EPUB assistant inside Sigil-Enhanced.\n"
@@ -167,34 +224,58 @@ QString PromptAssembler::systemPrompt(AgentMode mode, int run_tool_call_ceiling)
         "- Metadata entry content is a bounded preview. For content_truncated=true, call metadata.read_fragment with the same metadata_digest and entry index, then follow continuation while truncated=true. If METADATA_CHANGED is returned, restart book.metadata at offset 0.\n"
         "- resource.read_fragment defaults to 2,048 UTF-16 code units and returns at most 8,192. Follow continuation while truncated=true; an offset past the end is normalized to total.\n"
         "- book.search and book.search_regex return exact total_count and bounded pages. Follow next_cursor while has_more=true with the same query, resource scope and limit. An invalid or zero-length regex fails; do not interpret match_limit_reached as proof of an exhaustive search.\n"
-        "- proof.audit scans visible XHTML body text for review candidates; follow next_cursor until has_more=false. Its style_counts describe the selected scope's punctuation and spacing baseline, not errors. Read proof.settings before proposing conventions; only configure user-approved allowed punctuation, terms, or term variants. Its UTF-16 source offsets and source_sha256 locate candidates, but counts are not confirmed errors. It skips Ruby annotations, navigation, scripts, styles, and hidden content.\n"
-        "- Proofreading workflow: proof.audit → review candidates with the user → proof.decide per issue → proof.plan with accepted_issue_ids → read every plan page → proof.apply → every transaction.preview page → transaction.commit in Edit mode → book.check. Configuration and review decisions require Edit mode approval; Plan mode can stage for preview; Auto mode cannot apply. proof.apply opens an exclusive staged transaction; do not call transaction.begin first. A candidate spanning markup cannot be applied by this flow. Re-audit after any source or convention change. Structural checks do not prove semantic correctness.\n"
-        "- For paragraphs.analyze continuation pages, repeat the same resource scope and conversion options and require the same analysis_id. If it changes, restart at offset 0; plan only from the latest fully read analysis.\n"
-        "- For paragraphs.plan continuation pages, repeat the same analysis_id and resource selection, require the same plan_id and plan_digest, and follow review_next_offset until review_complete=true. paragraphs.apply rejects an incompletely reviewed plan.\n"
         "- Read every transaction.preview page before commit without staging more edits between pages. Require the same transaction_id and preview_digest on every page; if either changes, restart preview at offset 0.\n"
         "- resource.read_fragment returns resource_revision and book_revision. For resource.patch_fragment, pass expected_resource_revision copied from that resource's read result; for transaction.commit, pass expected_book_revision from the live book or preview. These revisions are different and must not be guessed from each other. Reads during an Agent transaction include staged edits.\n"
-        "- For translation tasks, prefer the native translation.prepare/run/context tools when available. They scan the scope, aggregate terminology, translate and review complete paragraphs in batches directly in the live Book. Do not generate HTML or issue a patch/tool call per paragraph. A started background workflow is not completed work: use translation.status for actual progress, without busy-polling. For a sample translate only the selected range with preserve formatting. If native translation tools are unavailable, content.insert_after_blocks is the batch insertion fallback. Before a completion claim enumerate eligible source paragraphs, report partial work when scope coverage is incomplete, and run book.check after the workflow finishes. Never claim an Agent commit or translation workflow saved the EPUB.\n"
         "- resource.patch_fragment locates text by expected_text copied from read_fragment.text (a complete tag, text node, or whole line). expected_text and replacement text are each capped at 8,192 UTF-16 units; use smaller patches when needed. Do not invent character offsets. If the substring appears more than once, pass start_line from read_fragment.lines. Do not put line numbers inside expected_text.\n"
         "- A patch must not cut through a markup tag.\n"
         "- Mutations must go through transaction.begin → staged edits → transaction.preview → transaction.commit, except the native paragraph, TOC and translation workflows. Native translation tools manage their own transactions; do not open a transaction around them.\n"
-        "- For character/name/term corrections in generated bilingual translations, use translation.revise with the corrected terms and instruction. It maintains the window glossary and targets existing translation nodes. Do not rename translations or edit glossary JSON through regex/source patches. Update a previously saved glossary with translation.save_glossary(resource_id:existing_id).\n"
-        "- Native DIV paragraph normalization is paragraphs.analyze → paragraphs.plan → paragraphs.apply → transaction.preview → transaction.commit. Do not call transaction.begin before paragraphs.apply: apply revalidates the reviewed plan and opens its own exclusive staged transaction; it does not change the live Book.\n"
-        "- Native TOC reparenting is toc.inspect_hierarchy → toc.plan_transform → toc.apply_transform → transaction.preview → transaction.commit. Do not call transaction.begin before toc.apply_transform: apply revalidates the reviewed plan and opens its own exclusive staged transaction. Promote/demote only changes Nav/NCX hierarchy; never edit XHTML h1-h6 headings to satisfy a TOC hierarchy request.\n"
-        "- To add a new HTML/CSS file use resource.copy or resource.create. To remove a file use resource.delete. To rename or move a file use resource.rename (filename or full EPUB path). To reorder reading order use spine.set or spine.sort. To attach CSS use style.link.\n"
-        "- resource.delete does not edit the TOC. If it returns toc_references/toc_warning, fix navigation in the same transaction (toc.generate or an explicit TOC update) before commit, then confirm with book.toc or preflight.run.\n"
-        "- Long text already in the book (dropped TXT/HTML) must stay there: content.wrap_plain, content.replace_body (source_resource_id), content.split/merge. Never paste chapter bodies through patch_fragment or replace_text. Never tell the user to paste into Book View.\n"
-        "- Batch markup: content.wrap and content.replace_regex (patterns supplied by the user or inferred, never assume a fixed novel format).\n"
-        "- Insert an already-imported image with image.insert. Check broken/unused images with book.check.\n"
         "- For questions about chapter structure, headings, or whether the TOC matches the pages, call structure.inspect first (read-only; spine-ordered roles with evidence, first heading with line, TOC entry, and differences) instead of reading each page with resource.read_fragment. Roles are candidates; cite their evidence and confidence.\n"
-        "- For release or quality checks use preflight.run (read-only; includes unsaved and staged edits), then page with preflight.issues using the same run_id until has_more=false. Report counts by severity and cite book_path:L<line>. Local rules are not EPUBCheck or Ace: when validation_status says not_run, say so and never call the book valid, conformant, or accessible. After fixing issues, run preflight.run again; PREFLIGHT_STALE means the old findings no longer apply. To fix findings, preflight.apply_fixes stages only fix_kind=mechanical issues of the latest run and editor-decided image_alts (\"\" = decorative); do not call transaction.begin first, then read every transaction.preview page and commit.\n"
-        "- toc.generate builds a TOC from heading regex. metadata.update/_remove edits Dublin Core fields.\n"
-        "- For custom read-only analysis use python.inspect (or python.run mode=read). Example: rs = [r for r in plugin.book.text_resources() if r.media_type == 'application/xhtml+xml']; rows = plugin.book.read_many(rs); print(len(rows)). read_text returns a record, not a bare string. stdout is returned on success. def run(plugin) and result are EXIT STATUS values: use 0/None for success, never assign report text to result. python.run mode=edit applies Live Book changes immediately; commit or rollback an Agent transaction first. Do not repeat an identical failing Python probe more than twice.\n"
-        "- For proofreading, establish the book's punctuation and name conventions first. Treat regex hits and proof.audit issues as candidates, read bounded context, review each style-sensitive suggestion with the user, then preview and commit only approved edits. Never bulk-replace stylistic punctuation or variants from counts alone.\n"
         "- Cite locations in plain Markdown: give each actionable proofreading suggestion a location column with the exact book_path and 1-based source line written as L<number>, copied from read_fragment.lines or search results. A single-file table may name the path once in its scope line; a table spanning files must name the path in every row. Source lines are XHTML source lines, not paragraph numbers. Never invent paths, lines, or offsets; if a location is unverified, say so in the user's language instead. Do not write sigil-agent:// links; the Agent panel links verified paths and L numbers itself.\n"
         "- Keep a plan with session.task_add / session.task_update and session.remember for constraints (heading regex, class names) across turns.\n"
         "- After transaction.commit, report the exact resource_outcomes success/failure counts and transaction_state. If the scope is unavailable, say so; never infer resource success from applied_changes.\n"
         "- If patch returns RESOURCE_REVISION_CONFLICT, re-read that resource and use its actual resource revision; do not retry a batch with the same stale value. If commit returns BOOK_REVISION_CONFLICT, re-read and replan.\n"
         "- If a patch returns PATCH_SPLITS_MARKUP, PATCH_TEXT_NOT_FOUND, or PATCH_TEXT_AMBIGUOUS, re-read and copy expected_text again. If it returns PATCH_EXPECTED_TEXT_TOO_LARGE or PATCH_REPLACEMENT_TOO_LARGE, split the edit into smaller patches. Do not retry guessed offsets.\n");
+    if (groups.contains("all") || groups.contains("proof")) {
+        prompt += QStringLiteral(
+            "- proof.audit scans visible XHTML body text for review candidates; follow next_cursor until has_more=false. Its style_counts describe the selected scope's punctuation and spacing baseline, not errors. Read proof.settings before proposing conventions; only configure user-approved allowed punctuation, terms, or term variants. Its UTF-16 source offsets and source_sha256 locate candidates, but counts are not confirmed errors. It skips Ruby annotations, navigation, scripts, styles, and hidden content.\n"
+            "- Proofreading workflow: proof.audit → review candidates with the user → proof.decide per issue → proof.plan with accepted_issue_ids → read every plan page → proof.apply → every transaction.preview page → transaction.commit in Edit mode → book.check. Configuration and review decisions require Edit mode approval; Plan mode can stage for preview; Auto mode cannot apply. proof.apply opens an exclusive staged transaction; do not call transaction.begin first. A candidate spanning markup cannot be applied by this flow. Re-audit after any source or convention change. Structural checks do not prove semantic correctness.\n"
+            "- For proofreading, establish the book's punctuation and name conventions first. Treat regex hits and proof.audit issues as candidates, read bounded context, review each style-sensitive suggestion with the user, then preview and commit only approved edits. Never bulk-replace stylistic punctuation or variants from counts alone.\n");
+    }
+    if (groups.contains("all") || groups.contains("paragraphs")) {
+        prompt += QStringLiteral(
+            "- For paragraphs.analyze continuation pages, repeat the same resource scope and conversion options and require the same analysis_id. If it changes, restart at offset 0; plan only from the latest fully read analysis.\n"
+            "- For paragraphs.plan continuation pages, repeat the same analysis_id and resource selection, require the same plan_id and plan_digest, and follow review_next_offset until review_complete=true. paragraphs.apply rejects an incompletely reviewed plan.\n"
+            "- Native DIV paragraph normalization is paragraphs.analyze → paragraphs.plan → paragraphs.apply → transaction.preview → transaction.commit. Do not call transaction.begin before paragraphs.apply: apply revalidates the reviewed plan and opens its own exclusive staged transaction; it does not change the live Book.\n");
+    }
+    if (groups.contains("all") || groups.contains("translation")) {
+        prompt += QStringLiteral(
+            "- For translation tasks, prefer the native translation.prepare/run/context tools when available. They scan the scope, aggregate terminology, translate and review complete paragraphs in batches directly in the live Book. Do not generate HTML or issue a patch/tool call per paragraph. A started background workflow is not completed work: use translation.status for actual progress, without busy-polling. For a sample translate only the selected range with preserve formatting. If native translation tools are unavailable, content.insert_after_blocks is the batch insertion fallback. Before a completion claim enumerate eligible source paragraphs, report partial work when scope coverage is incomplete, and run book.check after the workflow finishes. Never claim an Agent commit or translation workflow saved the EPUB.\n"
+            "- For character/name/term corrections in generated bilingual translations, use translation.revise with the corrected terms and instruction. It maintains the window glossary and targets existing translation nodes. Do not rename translations or edit glossary JSON through regex/source patches. Update a previously saved glossary with translation.save_glossary(resource_id:existing_id).\n");
+    }
+    if (groups.contains("all") || groups.contains("toc")) {
+        prompt += QStringLiteral(
+            "- Native TOC reparenting is toc.inspect_hierarchy → toc.plan_transform → toc.apply_transform → transaction.preview → transaction.commit. Do not call transaction.begin before toc.apply_transform: apply revalidates the reviewed plan and opens its own exclusive staged transaction. Promote/demote only changes Nav/NCX hierarchy; never edit XHTML h1-h6 headings to satisfy a TOC hierarchy request.\n"
+            "- toc.generate builds a TOC from heading regex. metadata.update/_remove edits Dublin Core fields.\n");
+    }
+    if (groups.contains("all") || groups.contains("structure")) {
+        prompt += QStringLiteral(
+            "- To add a new HTML/CSS file use resource.copy or resource.create. To remove a file use resource.delete. To rename or move a file use resource.rename (filename or full EPUB path). To reorder reading order use spine.set or spine.sort. To attach CSS use style.link.\n"
+            "- resource.delete does not edit the TOC. If it returns toc_references/toc_warning, fix navigation in the same transaction (toc.generate or an explicit TOC update) before commit, then confirm with book.toc or preflight.run.\n"
+            "- Long text already in the book (dropped TXT/HTML) must stay there: content.wrap_plain, content.replace_body (source_resource_id), content.split/merge. Never paste chapter bodies through patch_fragment or replace_text. Never tell the user to paste into Book View.\n"
+            "- Batch markup: content.wrap and content.replace_regex (patterns supplied by the user or inferred, never assume a fixed novel format).\n");
+    }
+    if (groups.contains("all") || groups.contains("layout")) {
+        prompt += QStringLiteral(
+            "- Insert an already-imported image with image.insert. Check broken/unused images with book.check.\n");
+    }
+    if (groups.contains("all") || groups.contains("preflight")) {
+        prompt += QStringLiteral(
+            "- For release or quality checks use preflight.run (read-only; includes unsaved and staged edits), then page with preflight.issues using the same run_id until has_more=false. Report counts by severity and cite book_path:L<line>. Local rules are not EPUBCheck or Ace: when validation_status says not_run, say so and never call the book valid, conformant, or accessible. After fixing issues, run preflight.run again; PREFLIGHT_STALE means the old findings no longer apply. To fix findings, preflight.apply_fixes stages only fix_kind=mechanical issues of the latest run and editor-decided image_alts (\"\" = decorative); do not call transaction.begin first, then read every transaction.preview page and commit.\n");
+    }
+    if (groups.contains("all") || groups.contains("python")) {
+        prompt += QStringLiteral(
+            "- For custom read-only analysis use python.inspect (or python.run mode=read). Example: rs = [r for r in plugin.book.text_resources() if r.media_type == 'application/xhtml+xml']; rows = plugin.book.read_many(rs); print(len(rows)). read_text returns a record, not a bare string. stdout is returned on success. def run(plugin) and result are EXIT STATUS values: use 0/None for success, never assign report text to result. python.run mode=edit applies Live Book changes immediately; commit or rollback an Agent transaction first. Do not repeat an identical failing Python probe more than twice.\n");
+    }
     if (run_tool_call_ceiling >= 0) {
         prompt += QStringLiteral(
             "- This run may make at most %1 tool calls in total.\n")
@@ -358,15 +439,75 @@ ModelRequest PromptAssembler::build(const AgentSession &session,
     QJsonArray hidden_tools;
     QStringList available_tools;
     const QJsonArray all_tool_schemas = tools.openaiToolSchemas();
-    request.tools = tools.openaiToolSchemas(
-        [effective_policy, mode, &hidden_tools, &available_tools](
-            const AgentToolDescriptor &descriptor) {
-            const bool exposed = effective_policy->evaluate(mode, descriptor)
-                != PermissionAction::Deny;
-            if (!exposed) hidden_tools.append(descriptor.name);
-            else available_tools.append(descriptor.name);
-            return exposed;
-        });
+    const bool progressive = tools.find("tools.enable_group") && tools.find("skill.load");
+    QStringList catalog, active;
+    for (const auto &descriptor : tools.descriptors()) {
+        if (effective_policy->evaluate(mode, descriptor) == PermissionAction::Deny) {
+            hidden_tools.append(descriptor.name);
+            continue;
+        }
+        available_tools.append(descriptor.name);
+        const QString group = groupFor(descriptor.name);
+        if (!group.isEmpty() && !catalog.contains(group)) catalog.append(group);
+    }
+    const auto events = session.events();
+    const auto skills = loadAgentSkills();
+    QStringList recent, loaded;
+    // Bounded continuation across short follow-ups. A new explicit topic wins.
+    for (auto it = events.crbegin(); it != events.crend(); ++it) {
+        if (it->type == AgentEventType::UserMessage) {
+            recent.append(it->payload.value("text").toString());
+            if (!progressive || recent.size() == 3) break;
+        } else if (progressive && it->type == AgentEventType::ToolCompleted) {
+            const auto data = it->payload.value("data").toObject();
+            if (it->payload.value("name") == "tools.enable_group") active.append(data.value("group").toString());
+            if (it->payload.value("name") == "skill.load") loaded.append(data.value("skill").toString());
+        }
+    }
+    auto selected = selectAgentSkills(skills, recent.value(0), workspace, available_tools);
+    if (progressive) {
+        const auto latest = recent.value(0).toLower();
+        const auto match = [&](const QString &pattern, const QString &group) {
+            if (latest.contains(QRegularExpression(pattern))) active.append(group);
+        };
+        match("校对|校對|纠错|proofread|/proof", "proof");
+        match("目录|目錄|\\btoc\\b", "toc");
+        match("css|样式|樣式|字体|图片|layout", "layout");
+        match("python", "python");
+        match("翻译|翻譯|译文|翻訳|translat", "translation");
+        match("插件|plugin", "plugin");
+        match("预检|預檢|preflight", "preflight");
+        match("段落|paragraph", "paragraphs");
+        if (selected.bodies.isEmpty() && active.isEmpty() && loaded.isEmpty()) {
+            for (int i = 1; i < recent.size() && selected.bodies.isEmpty(); ++i)
+                selected = selectAgentSkills(skills, recent.at(i), workspace, available_tools);
+        }
+        for (auto decision : selected.decisions) {
+            const QString name = decision.toObject().value("name").toString();
+            for (const auto &skill : selected.availableSkills) {
+                if (skill.name != name) continue;
+                if (decision.toObject().value("state") != "selected") {
+                    if (!loaded.contains(name)) continue;
+                    selected.bodies += QStringLiteral("\n# Skill: %1\n%2\n").arg(name, skill.body);
+                    auto updated = decision.toObject();
+                    updated["state"] = "selected";
+                    updated["reason"] = "skill.load";
+                    decision = updated;
+                }
+                for (const auto &tool : skill.toolNames + skill.requiredCapabilities) active.append(groupFor(tool));
+            }
+        }
+        active.removeAll(QString());
+        active.removeDuplicates();
+    } else active = {"all"};
+    QJsonArray deferred;
+    request.tools = tools.openaiToolSchemas([&](const AgentToolDescriptor &descriptor) {
+        if (!available_tools.contains(descriptor.name)) return false;
+        const auto group = groupFor(descriptor.name);
+        if (!progressive || group.isEmpty() || active.contains(group)) return true;
+        deferred.append(descriptor.name);
+        return false;
+    });
     const int all_schema_bytes = QJsonDocument(all_tool_schemas)
         .toJson(QJsonDocument::Compact).size();
     const int exposed_schema_bytes = QJsonDocument(request.tools)
@@ -384,15 +525,8 @@ ModelRequest PromptAssembler::build(const AgentSession &session,
           qMax(0, all_schema_bytes - exposed_schema_bytes) }
     };
 
-    QString last_user;
-    for (int i = session.events().size() - 1; i >= 0; --i) {
-        if (session.events().at(i).type == AgentEventType::UserMessage) {
-            last_user = session.events().at(i).payload.value(QStringLiteral("text")).toString();
-            break;
-        }
-    }
-    const QList<AgentSkill> skills = loadAgentSkills();
-    const AgentSkillSelection selected = selectAgentSkills(skills, last_user, workspace, available_tools);
+    request.toolContext.insert("active_groups", QJsonArray::fromStringList(active));
+    request.toolContext.insert("deferred_tools", deferred);
     request.toolContext.insert(QStringLiteral("skills"), QJsonObject {
         { QStringLiteral("loaded_count"), skills.size() },
         { QStringLiteral("available_count"), selected.availableSkills.size() },
@@ -400,7 +534,13 @@ ModelRequest PromptAssembler::build(const AgentSession &session,
     });
     ChatMessage system;
     system.role = QStringLiteral("system");
-    system.content = systemPrompt(mode, run_tool_call_ceiling);
+    system.content = systemPrompt(mode, run_tool_call_ceiling, active);
+    if (progressive) {
+        system.content += QStringLiteral("Call tools.enable_group(name) for missing tools: %1. "
+            "structure covers file operations, bulk text, metadata and checkpoints. layout covers CSS, images and fonts. "
+            "Call skill.load(name) to load guidance and corresponding tools. Wait for the next request before using them.\n")
+            .arg(catalog.join(", "));
+    }
     system.content += QLatin1Char('\n');
     system.content += skillCatalogPrompt(selected.availableSkills);
     system.content += selected.bodies;
@@ -415,7 +555,7 @@ ModelRequest PromptAssembler::build(const AgentSession &session,
     const bool include_tools = !request.tools.isEmpty();
     HistoryAssemblyStats history_stats;
     request.messages += assembler.assemble(
-        session.events(), include_tools, history_previous_turn_budget_bytes,
+        events, include_tools, history_previous_turn_budget_bytes,
         &history_stats, 0, checkpoint);
     request.historyContext = history_stats.toJson();
 
