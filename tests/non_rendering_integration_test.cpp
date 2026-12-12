@@ -172,6 +172,10 @@ void searches(const QString &root)
         return other != regex && other->countMatches("cat cat") == 2;
     });
     require(worker.get(), "Regex match data shared across threads");
+    const QString astral = QString::fromUcs4(U"\U0001f431");
+    require(SPCRE(".").countMatches(astral.repeated(20)) == 20, "Split an astral character");
+    require(SPCRE("\\C").countMatches(astral) == 1, "Restarted on an invalid surrogate boundary");
+    require(SPCRE(".").countMatches("abc" + QString(QChar(0xd800))) == 0, "Skipped initial UTF validation");
     SPCRE interpreted("(*NO_JIT)(cat)");
     require(interpreted.countMatches("cat cat") == 2 && !SPCRE("(").countMatches("invalid"),
             "Interpreter fallback or invalid pattern failed");

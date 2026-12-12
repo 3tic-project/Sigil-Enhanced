@@ -115,12 +115,22 @@ SPCRE::~SPCRE()
 
 int SPCRE::match(const QString &text, PCRE2_SIZE offset)
 {
-    // pcre2_match also handles builds and patterns without JIT support.
+    // Only scan() supplies a nonzero offset, after pcre2_match validated
+    // this entire immutable UTF-16 subject at offset zero. Rechecking the
+    // remaining suffix on every hit makes dense matches quadratic. A \C
+    // match can end inside a surrogate pair, which is not a valid restart.
+    uint32_t options = PCRE2_NOTEMPTY;
+    if (offset > 0) {
+        if (offset < PCRE2_SIZE(text.size()) && text.at(offset).isLowSurrogate()) {
+            return PCRE2_ERROR_BADUTFOFFSET;
+        }
+        options |= PCRE2_NO_UTF_CHECK;
+    }
     int rc = pcre2_match_16(m_re, text.utf16(), text.length(), offset,
-                            PCRE2_NOTEMPTY, m_matchdata, m_mcontext);
+                            options, m_matchdata, m_mcontext);
     if (rc == PCRE2_ERROR_JIT_STACKLIMIT) {
         rc = pcre2_match_16(m_re, text.utf16(), text.length(), offset,
-                            PCRE2_NOTEMPTY | PCRE2_NO_JIT, m_matchdata, m_mcontext);
+                            options | PCRE2_NO_JIT, m_matchdata, m_mcontext);
     }
     return rc;
 }
