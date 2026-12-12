@@ -167,6 +167,7 @@ struct SettingsCache
 {
     std::unique_ptr<QSettings> idle;
     QElapsedTimer lastRefresh;
+    bool cleanupRegistered = false;
 };
 
 SettingsCache &settingsCache()
@@ -180,6 +181,15 @@ SettingsStore::SettingsStore()
     : m_defaultFile(true)
 {
     auto &cache = settingsCache();
+    if (!cache.cleanupRegistered && qApp && QThread::currentThread() == qApp->thread()) {
+        // On Windows a C++ thread_local destructor can outlive Qt's INI
+        // registry. Release the GUI backend while Qt is still operational.
+        qAddPostRoutine([] {
+            settingsCache().idle.reset();
+            settingsCache().cleanupRegistered = false;
+        });
+        cache.cleanupRegistered = true;
+    }
     m_settings = std::move(cache.idle);
     if (!m_settings) {
         static const QString path = Utility::DefinePrefsDir() + "/" + SETTINGS_FILE;
@@ -199,7 +209,7 @@ SettingsStore::SettingsStore(const QString &filename)
 
 SettingsStore::~SettingsStore()
 {
-    if (!m_defaultFile || m_settings->status() != QSettings::NoError) {
+    if (!m_defaultFile || !qApp || QCoreApplication::closingDown() || m_settings->status() != QSettings::NoError) {
         return;
     }
     auto &cache = settingsCache();
@@ -207,8 +217,7 @@ SettingsStore::~SettingsStore()
         clearSettingsGroup();
         // Preserve write-through for workers with no event loop and for
         // writes made after the application's event loop has stopped.
-        if (m_dirty && (!qApp || QThread::currentThread() != qApp->thread()
-                        || !QThread::currentThread()->loopLevel() || QCoreApplication::closingDown())) {
+        if (m_dirty && (QThread::currentThread() != qApp->thread() || !QThread::currentThread()->loopLevel())) {
             m_settings->sync();
         }
         cache.idle = std::move(m_settings);
