@@ -1,6 +1,7 @@
 #include "MainUI/MainWindow.h"
 
 #include <QJsonDocument>
+#include "Misc/Utility.h"
 #include <QRegularExpression>
 #include <QTimer>
 #include "Agent/Core/AgentController.h"
@@ -26,6 +27,7 @@ void MainWindow::CreateAgentTranslation()
     using namespace BuiltinPlugins::Translation;
     m_TranslationController = std::make_unique<TranslationController>(this);
     auto *controller = m_TranslationController.get();
+    controller->setRecoveryDirectory(Utility::DefinePrefsDir() + "/translation-recovery");
     controller->setWorkspace(m_AgentWorkspace.get());
     controller->bindAgentSession(m_AgentController->session()->id());
     controller->setMiscFolder(m_Book->GetFolderKeeper()->GetDefaultFolderForGroup("Misc"));

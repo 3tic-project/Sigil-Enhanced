@@ -3,6 +3,8 @@
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QFileInfo>
+#include <QDir>
+#include <QSaveFile>
 #include <QFutureWatcher>
 #include <QJsonDocument>
 #include <QRegularExpression>
@@ -80,6 +82,9 @@ void TranslationController::reset()
 {
     m_cancel->store(true); ++m_token;
     m_cancel = std::make_shared<std::atomic_bool>(false);
+    m_progressLock.reset();
+    m_recoveryFile.clear();
+    m_resumable = m_resuming = m_aggregated = false;
     m_id.clear(); m_bookSession.clear(); m_units.clear(); m_queue.clear(); m_resources.clear();
     m_terms = {}; m_plan = {}; m_memory.clear(); m_scanMemory.clear(); m_aggregateMemory.clear();
     m_assemblies.clear(); m_parsedResources.clear(); m_termMatches.clear(); m_parseHits = 0;
@@ -200,12 +205,110 @@ TranslationController::Result TranslationController::prepare(const QJsonObject &
         m_resources = scoped;
     }
     if (m_units.isEmpty()) { m_state = "idle"; emit changed(); return Result::error("NO_TEXT", tr("No translatable paragraphs in this range"), status()); }
+    m_recoveryFile = recoveryPath();
+    m_resumable = !m_recoveryFile.isEmpty() && QFileInfo(m_recoveryFile).isFile();
     m_state = QStringLiteral("ready");
     m_prepareErrors = m_errors;
     m_plan["scope"] = m_wholeBook ? QStringLiteral("whole_book") : QStringLiteral("selection");
     m_plan["language"] = m_language; m_plan["style"] = m_style;
     emit changed();
     return Result::success(status());
+}
+
+QString TranslationController::recoveryPath() const
+{
+    if (m_recoveryDirectory.isEmpty() || m_units.isEmpty()) return {};
+    // Resource IDs are window-local. Source keys exclude generated translations.
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    hash.addData(QJsonDocument(QJsonArray{1, m_language, m_style, m_wholeBook}).toJson(QJsonDocument::Compact));
+    for (const auto &unit : m_units) {
+        hash.addData(QJsonDocument(QJsonArray{unit.path, unit.index}).toJson(QJsonDocument::Compact));
+        hash.addData(unit.paragraph.sourceKey);
+    }
+    return QDir(m_recoveryDirectory).filePath(QString::fromLatin1(hash.result().toHex()) + ".json");
+}
+
+static constexpr qint64 MaxRecoveryBytes = 32 * 1024 * 1024;
+
+bool TranslationController::saveProgress()
+{
+    if (!m_progressLock) return true;
+    QJsonArray rows;
+    for (const auto &unit : m_units)
+        rows.append(QJsonArray{unit.scanned, unit.reviewed, unit.paragraph.translation});
+    QJsonObject sections;
+    for (auto it = m_sectionMemory.cbegin(); it != m_sectionMemory.cend(); ++it)
+        sections[it.key()] = QJsonArray::fromStringList(it.value());
+    const QJsonObject state{{"scope", QFileInfo(m_recoveryFile).baseName()}, {"units", rows},
+        {"plan", m_plan}, {"terms", m_terms}, {"memory", m_memory}, {"sections", sections},
+        {"scan", QJsonArray::fromStringList(m_scanMemory)}, {"aggregated", m_aggregated}};
+    const auto bytes = QJsonDocument(state).toJson(QJsonDocument::Compact);
+    QSaveFile file(m_recoveryFile);
+    if (bytes.size() > MaxRecoveryBytes || !file.open(QIODevice::WriteOnly)
+        || !file.setPermissions(QFile::ReadOwner | QFile::WriteOwner)
+        || file.write(bytes) != bytes.size() || !file.commit()) {
+        m_progressLock.reset();
+        recordError(tr("Translation recovery snapshot could not be written"));
+        return false;
+    }
+    m_resumable = true;
+    return true;
+}
+
+TranslationController::Result TranslationController::restoreProgress()
+{
+    QFile file(m_recoveryFile);
+    const auto invalid = Result::error("INVALID_PROGRESS", tr("No valid translation snapshot for this scope"));
+    if (!file.open(QIODevice::ReadOnly) || file.size() > MaxRecoveryBytes) return invalid;
+    const auto state = QJsonDocument::fromJson(file.read(MaxRecoveryBytes + 1)).object();
+    const auto rows = state.value("units").toArray();
+    QString error;
+    const auto terms = normalizeTerms(state.value("terms"), &error);
+    if (state.value("scope") != QFileInfo(m_recoveryFile).baseName() || rows.size() != m_units.size()
+        || !error.isEmpty() || !state.value("plan").isObject()) return invalid;
+    Work work;
+    work.phase = "translate";
+    work.token = m_token;
+    ParsedBatch recovered;
+    QHash<QString, TextResult> documents;
+    for (int i = 0; i < rows.size(); ++i) {
+        const auto row = rows.at(i).toArray();
+        if (row.size() != 3 || !row.at(0).isBool() || !row.at(1).isBool() || !row.at(2).isString()) return invalid;
+        const auto &unit = m_units.at(i);
+        if (!documents.contains(unit.resource)) documents.insert(unit.resource, parsedResource(unit.resource));
+        const auto &doc = documents[unit.resource];
+        if (!doc.error.isEmpty() || doc.paragraphs.size() != m_resourceCounts.value(unit.resource)
+            || doc.paragraphs.at(unit.index).sourceKey != unit.paragraph.sourceKey
+            || doc.paragraphs.at(unit.index).translation != unit.paragraph.translation)
+            return Result::error("STALE_PROGRESS", tr("Book changed after preparation"));
+        if (unit.paragraph.translation.isEmpty() && !row.at(2).toString().isEmpty()) {
+            recovered.texts.insert(work.items.size(), row.at(2).toString());
+            work.items.append(BatchText{i, unit.paragraph.text});
+        }
+    }
+    if (!work.items.isEmpty()) {
+        m_assemblies.clear();
+        const auto restored = apply(work, recovered);
+        if (!restored.ok) return restored;
+    }
+    for (int i = 0; i < rows.size(); ++i) {
+        const auto row = rows.at(i).toArray();
+        auto &unit = m_units[i];
+        unit.scanned = row.at(0).toBool();
+        unit.reviewed = row.at(1).toBool() && row.at(2) == unit.paragraph.translation;
+    }
+    m_terms = terms;
+    m_plan = state.value("plan").toObject();
+    m_memory = state.value("memory").toString();
+    m_scanMemory = strings(state.value("scan").toArray());
+    m_sectionMemory.clear();
+    const auto sections = state.value("sections").toObject();
+    for (auto it = sections.begin(); it != sections.end(); ++it)
+        m_sectionMemory[it.key()] = strings(it.value().toArray());
+    m_aggregated = state.value("aggregated").toBool();
+    m_termMatches.clear();
+    m_cache.clear();
+    return Result::success({});
 }
 
 QList<BatchText> TranslationController::texts(const QString &phase) const
@@ -255,6 +358,28 @@ TranslationController::Result TranslationController::run(const QJsonObject &args
     if ((analysis && !configured(configuration.agent)) || (translation && !configured(configuration.translator))) {
         return Result::error("NO_MODEL", tr("Configure the Agent connection, model and API key first"));
     }
+    const bool resume = args.value("resume").toBool();
+    if (resume && (m_state != "ready" || !selected.isEmpty() || args.value("retranslate").toBool()
+        || !stages.contains("translate") || !m_resumable))
+        return Result::error("INVALID_PROGRESS", tr("Prepare the matching scope and resume its full translation"));
+    if (resume || args.value("persist").toBool()) {
+        if (m_recoveryFile.isEmpty() || !QDir().mkpath(m_recoveryDirectory))
+            return Result::error("PROGRESS_UNAVAILABLE", tr("No local translation recovery directory"));
+        if (!m_progressLock) {
+            auto lock = std::make_unique<QLockFile>(m_recoveryFile + ".lock");
+            lock->setStaleLockTime(0);
+            if (!lock->tryLock()) return Result::error("PROGRESS_BUSY", tr("Translation snapshot is in use"));
+            if (!resume && QFile::exists(m_recoveryFile))
+                return Result::error("PROGRESS_EXISTS", tr("Resume or explicitly remove the existing translation snapshot"));
+            m_progressLock = std::move(lock);
+        }
+        if (resume) {
+            const auto restored = restoreProgress();
+            if (!restored.ok) { m_progressLock.reset(); return restored; }
+        }
+    }
+    if (args.contains("persist") && !args.value("persist").toBool() && !resume) m_progressLock.reset();
+    m_resuming = resume;
     m_stages = stages;
     m_retranslate = args.value(QStringLiteral("retranslate")).toBool();
     const bool retryOnly = args.value("retry_failed_only").toBool();
@@ -267,12 +392,15 @@ TranslationController::Result TranslationController::run(const QJsonObject &args
     m_instruction = args.value(QStringLiteral("instruction")).toString().left(4000);
     m_focusTerms = strings(args.value(QStringLiteral("focus_terms")).toArray());
     m_onlyParagraphs = selected;
-    m_retryFailedOnly = args.value("retry_failed_only").toBool();
+    m_retryFailedOnly = resume || args.value("retry_failed_only").toBool();
     if (!m_retryFailedOnly) m_failedStages.clear();
     if (m_retranslate) m_cache.clear();
-    m_plan[QStringLiteral("preset")] = args.value(QStringLiteral("preset")).toString(m_wholeBook && m_onlyParagraphs.isEmpty() ? QStringLiteral("chinese") : QStringLiteral("preserve"));
+    m_plan[QStringLiteral("preset")] = args.value(QStringLiteral("preset")).toString(
+        resume ? m_plan.value("preset").toString("preserve") : m_wholeBook && m_onlyParagraphs.isEmpty() ? QStringLiteral("chinese") : QStringLiteral("preserve"));
     m_plan[QStringLiteral("stages")] = QJsonArray::fromStringList(m_stages);
     m_cancel = std::make_shared<std::atomic_bool>(false); ++m_token;
+    if (m_progressLock && !saveProgress())
+        return Result::error("PROGRESS_WRITE_FAILED", tr("Cannot persist translation progress"));
     m_phase.clear();
     m_stage = -1; m_active = 0; m_queue.clear(); m_errors = m_prepareErrors; m_state = "running"; m_advancePending = false;
     for (int i = 0; i < m_units.size(); ++i) {
@@ -302,7 +430,15 @@ void TranslationController::beginPhase()
     m_phase = m_stages.at(m_stage);
     m_failedStages.remove(m_phase);
     m_assemblies.clear();
-    if (m_phase == QLatin1String("scan")) { m_scanMemory.clear(); m_sectionMemory.clear(); }
+    if (m_phase == "scan" && !m_retryFailedOnly) {
+        m_scanMemory.clear();
+        m_sectionMemory.clear();
+        m_aggregated = false;
+    }
+    if (m_phase == "aggregate" && m_resuming && m_aggregated) {
+        QTimer::singleShot(0, this, [this, phaseToken]() { if (phaseToken == m_token) beginPhase(); });
+        return;
+    }
     if (m_phase == QLatin1String("format")) {
         auto result = format({{"preset", m_plan.value("preset")}});
         if (phaseToken != m_token || !current()) return;
@@ -476,6 +612,10 @@ void TranslationController::dispatch()
         return;
     }
     if (m_queue.isEmpty() && m_active == 0 && !m_advancePending) {
+        if (m_phase == "aggregate") {
+            m_aggregated = !m_failedStages.contains("aggregate");
+            saveProgress();
+        }
         m_advancePending = true;
         const auto token = m_token;
         QTimer::singleShot(0, this, [this, token]() {
@@ -557,6 +697,7 @@ void TranslationController::accept(Work work, ParsedBatch parsed)
                 }
                 if (m_units[item.paragraph].scanned) m_units[item.paragraph].clear("scan");
             }
+            m_aggregated = false;
             m_scanMemory.append(parsed.memory);
             QSet<QString> sections;
             for (const auto &item : work.items) sections.insert(item.section);
@@ -576,6 +717,7 @@ void TranslationController::accept(Work work, ParsedBatch parsed)
             }
         }
     }
+    saveProgress();
     if (parsed.missing.isEmpty()) {
         m_cache.insert(work.cacheKey, new ParsedBatch(parsed));
         --m_active;
@@ -782,6 +924,15 @@ TranslationController::Result TranslationController::control(const QJsonObject &
         emit changed(); return Result::success(status());
     }
     if (!validContext(args)) return Result::error("NO_CONTEXT", tr("No translation in this book"));
+    if (action == "forget_progress" && !running() && !m_recoveryFile.isEmpty()) {
+        QLockFile lock(m_recoveryFile + ".lock");
+        if (!m_progressLock && !lock.tryLock()) return Result::error("PROGRESS_BUSY", tr("Translation snapshot is in use"));
+        if (QFile::exists(m_recoveryFile) && !QFile::remove(m_recoveryFile))
+            return Result::error("PROGRESS_DELETE_FAILED", tr("Cannot remove translation snapshot"));
+        m_progressLock.reset();
+        m_resumable = false;
+        return Result::success(status());
+    }
     if (action == QLatin1String("pause") && running()) { m_state = "paused"; emit changed(); return Result::success(status()); }
     if (action == QLatin1String("resume") && m_state == QLatin1String("paused")) {
         m_state = "running"; emit changed(); QTimer::singleShot(0, this, [this]() { dispatch(); }); return Result::success(status());
@@ -835,7 +986,12 @@ TranslationController::Result TranslationController::context(const QJsonObject &
             if (m_plan.contains("style")) m_style = m_plan.value("style").toString().left(2000);
         } else return Result::error("INVALID_CONTEXT", tr("Use plan object, memory string or glossary array"));
         for (auto &unit : m_units) unit.reviewed = false;
-        invalidateContext(); emit changed();
+        const auto nextFile = recoveryPath();
+        if (m_recoveryFile != nextFile) m_progressLock.reset();
+        m_recoveryFile = nextFile;
+        m_resumable = !m_recoveryFile.isEmpty() && QFileInfo(m_recoveryFile).isFile();
+        m_aggregated = false;
+        invalidateContext(); saveProgress(); emit changed();
     }
     QJsonObject result;
     if (kind == QLatin1String("glossary")) {
@@ -1015,6 +1171,8 @@ QJsonObject TranslationController::status(const QJsonObject &args) const
         {"input_tokens", m_inputTokens}, {"output_tokens", m_outputTokens}, {"cached_input_tokens", m_cachedTokens},
         {"unknown_usage_requests", m_unknownUsage}, {"problems", problems}, {"messages", QJsonArray::fromStringList(m_errors)},
         {"epub_saved_by_translation", false}};
+    result["resumable_session"] = m_resumable;
+    result["persisting"] = bool(m_progressLock);
     qint64 wait = 0;
     for (const auto &work : m_queue) wait = qMax(wait, work.readyAt - QDateTime::currentMSecsSinceEpoch());
     result["retry_wait_ms"] = qMax<qint64>(0, wait);

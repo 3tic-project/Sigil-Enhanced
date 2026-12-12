@@ -70,9 +70,13 @@ generate XHTML, or issue a patch per paragraph.
 
 Default whole-book Chinese reading format uses native horizontal/LTR and image
 adaptation. Preserve is available. Closing/changing the Book discards temporary
-state and stops requests; there is no cross-restart task database or local NER.
-Starting a new Agent conversation cancels old requests and discards its temporary
-plan, memory, glossary and caches. These never transfer to another conversation.
+state and stops requests. Only when the user asks for local recovery, set
+`persist:true` on translation.run to store progress, translations, plan and
+terminology on disk. After restart prepare the same scope, style and language.
+If resumable_session is true and recovery requested, use `resume:true` on
+translation.run. This restores missing translations to the Book. Use
+translation.control action forget_progress only on explicit deletion requests.
+A new Agent conversation never automatically imports this data.
 Book edits and explicitly saved Misc glossaries remain ordinary book content;
 load a saved glossary explicitly when the new conversation needs it. Translation
 model/thinking/batch preferences live in application Preferences under Native Agent.

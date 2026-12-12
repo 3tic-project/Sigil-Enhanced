@@ -5,6 +5,7 @@
 #include <memory>
 #include <QObject>
 #include <QCache>
+#include <QLockFile>
 #include <QThreadPool>
 #include <QSet>
 
@@ -42,6 +43,7 @@ public:
     void setConfigurationProvider(Configuration provider);
     void setCompletion(Completion completion); // Injectable model transport for offline tests.
     void setFormatHandler(Format handler);
+    void setRecoveryDirectory(const QString &directory) { m_recoveryDirectory = directory; }
     void setMiscFolder(const QString &folder);
     void bindAgentSession(const QString &sessionId);
     QString agentSessionId() const;
@@ -147,6 +149,15 @@ private:
     Configuration m_configuration;
     Completion m_completion;
     Format m_format;
+    QString recoveryPath() const;
+    bool saveProgress();
+    Result restoreProgress();
+    QString m_recoveryDirectory;
+    QString m_recoveryFile;
+    std::unique_ptr<QLockFile> m_progressLock;
+    bool m_resumable = false;
+    bool m_resuming = false;
+    bool m_aggregated = false;
     QString m_miscFolder;
     std::shared_ptr<std::atomic_bool> m_cancel;
     quint64 m_token = 0;

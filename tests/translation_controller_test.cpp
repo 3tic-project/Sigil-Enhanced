@@ -5,6 +5,7 @@
 #include <QJsonDocument>
 #include <QThread>
 #include <QFile>
+#include <QTemporaryDir>
 #include <QFutureWatcher>
 #include "Agent/Execution/MemoryBookWorkspace.h"
 #include "Agent/Tools/TranslationTools.h"
@@ -139,6 +140,45 @@ int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
     if (app.arguments().contains("--benchmark")) return benchmark(app.arguments().contains("--live"), app.arguments().contains("--full-matrix"), app.arguments().contains("--workflow"));
+    {
+        QTemporaryDir dir;
+        auto original = makeBook(10);
+        auto reopened = makeBook(10);
+        TranslationController initial, restored;
+        for (auto *task : {&initial, &restored}) {
+            task->setConfigurationProvider(configuration);
+            task->setRecoveryDirectory(dir.path());
+            task->setCompletion([](const auto &, const auto &request, const auto &) { return reply(request); });
+        }
+        initial.setWorkspace(&original);
+        restored.setWorkspace(&reopened);
+        const QJsonArray stages{"scan", "aggregate", "translate", "review"};
+        require(initial.prepare().ok && initial.run({{"persist", true}, {"stages", stages}}).ok
+            && waitFor([&] { return !initial.running(); }), "persist workflow");
+        require(!restored.prepare({{"style", "different"}}).data.value("resumable_session").toBool(), "style isolation");
+        restored.reset();
+        require(restored.prepare().data.value("resumable_session").toBool()
+            && restored.status().value("translated") == 0, "prepare must not restore implicitly");
+        require(restored.run({{"resume", true}, {"stages", stages}}).code == "PROGRESS_BUSY", "concurrent snapshot writers");
+        initial.reset();
+        const auto files = QDir(dir.path()).entryList({"*.json"}, QDir::Files);
+        require(files.size() == 1, "snapshot missing");
+        QFile snapshot(dir.filePath(files.first()));
+        require(snapshot.open(QIODevice::ReadOnly) && !snapshot.readAll().contains("synthetic-loopback-key"), "secret in snapshot");
+        snapshot.close();
+        require(restored.run({{"resume", true}, {"stages", stages}}).ok
+            && waitFor([&] { return !restored.running(); }), "resume workflow");
+        const auto state = restored.status();
+        require(state.value("translated") == 10 && state.value("reviewed") == 10
+            && state.value("scanned") == 10 && state.value("requests") == 0
+            && original.resourceText("chapter") == reopened.resourceText("chapter"), "restore without new model calls");
+        restored.reset();
+        require(restored.prepare().data.value("resumable_session").toBool(), "saved bilingual book lost source identity");
+        require(snapshot.open(QIODevice::WriteOnly | QIODevice::Truncate), "corrupt fixture");
+        snapshot.write("{"); snapshot.close();
+        require(restored.run({{"resume", true}}).code == "INVALID_PROGRESS", "corrupt recovery must fail closed");
+        require(restored.control({{"action", "forget_progress"}}).ok && !snapshot.exists(), "forget snapshot");
+    }
     auto book = makeBook(300);
     TranslationController controller;
     controller.setWorkspace(&book); controller.setMiscFolder("OPS/Misc");
