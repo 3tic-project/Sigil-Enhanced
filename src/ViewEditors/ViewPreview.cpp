@@ -106,6 +106,9 @@ ViewPreview::ViewPreview(QWidget *parent, bool setbackground)
     m_schemeHandler = new URLSchemeHandler(profile);
     profile->installUrlSchemeHandler("sigil", m_schemeHandler);
     m_ViewWebPage = new WebEngPage(profile, this, setbackground);
+    // QWebEnginePage must release its Chromium resources before its private
+    // profile (and the profile's scheme handler) is destroyed.
+    profile->setParent(m_ViewWebPage);
     setPage(m_ViewWebPage);
     m_overlayDelay.setSingleShot(true);
     connect(&m_overlayDelay, &QTimer::timeout, this, &ViewPreview::ShowOverlay);
@@ -128,8 +131,7 @@ ViewPreview::ViewPreview(QWidget *parent, bool setbackground)
 ViewPreview::~ViewPreview()
 {
     // Drop GPU/renderer resources before QWebEngineView unbinds the page.
-    // The page and its preview profile are children of this view and are
-    // destroyed with it.
+    // The view owns the page, which in turn owns its preview profile.
     WebProfileMgr::ReleaseEngineView(this);
     m_ViewWebPage = nullptr;
 }
