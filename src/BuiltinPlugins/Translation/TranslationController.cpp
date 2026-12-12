@@ -533,7 +533,7 @@ void TranslationController::receive(Work work, SigilAgent::ModelTurn turn)
         retry(work, tr("Model output truncated; reducing batch and reserving output space"), {}, true); return;
     }
     auto parsed = parseBatch(work.phase, turn.content, work.items.size());
-    if (!parsed.error.isEmpty()) { retry(work, parsed.error, {}, true); return; }
+    if (!parsed.error.isEmpty()) { retry(work, parsed.error, {}, work.retries > 0); return; }
     if (work.contextRevision != m_contextRevision) { --m_active; m_queue.append(work); dispatch(); return; }
     accept(work, std::move(parsed));
 }

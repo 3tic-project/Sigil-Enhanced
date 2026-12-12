@@ -312,7 +312,32 @@ ParsedBatch parseBatch(const QString &phase, const QString &response, int count)
     ParsedBatch result;
     if (response.toUtf8().size() > 512 * 1024) { result.error = QStringLiteral("Model response too large"); return result; }
     QJsonParseError error;
-    const auto document = QJsonDocument::fromJson(response.toUtf8(), &error);
+    auto document = QJsonDocument::fromJson(response.toUtf8(), &error);
+    if (error.error != QJsonParseError::NoError) {
+        // Accept a single wrapped object. Never repair quoted translation text,
+        // extract a nested object from a truncated response or merge two objects.
+        const auto first = response.indexOf('{');
+        const auto last = response.lastIndexOf('}');
+        if (first >= 0 && last > first && !response.left(first).contains('[')
+            && !response.mid(last + 1).contains(']')) {
+            QString cleaned;
+            bool quoted = false, escaped = false;
+            for (auto i = first; i <= last; ++i) {
+                const auto ch = response.at(i);
+                if (escaped) escaped = false;
+                else if (quoted && ch == '\\') escaped = true;
+                else if (ch == '"') quoted = !quoted;
+                else if (!quoted && ch == ',') {
+                    auto next = i + 1;
+                    while (next < last && response.at(next).isSpace()) ++next;
+                    if ((response.at(next) == ']' || response.at(next) == '}')
+                        && !cleaned.endsWith('[') && !cleaned.endsWith('{')) continue;
+                }
+                cleaned += ch;
+            }
+            document = QJsonDocument::fromJson(cleaned.toUtf8(), &error);
+        }
+    }
     if (error.error != QJsonParseError::NoError || !document.isObject()) { result.error = QStringLiteral("Expected a complete JSON object"); return result; }
     const auto object = document.object();
     if (phase == QLatin1String("scan") || phase == QLatin1String("aggregate")) {
@@ -327,7 +352,7 @@ ParsedBatch parseBatch(const QString &phase, const QString &response, int count)
     for (const auto &row : rows.toArray()) {
         const auto item = row.toObject();
         const auto number = item.value(QStringLiteral("n"));
-        const int n = number.toInt(-1) - 1;
+        const int n = qMax(0, number.toInt()) - 1;
         if (!row.isObject() || !number.isDouble() || number.toDouble() != double(n + 1)
             || n < 0 || n >= count || result.texts.contains(n) || !item.value(QStringLiteral("text")).isString()) {
             result.error = QStringLiteral("Duplicate, out-of-range or invalid batch item"); result.texts.clear(); return result;

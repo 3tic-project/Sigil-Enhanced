@@ -22,10 +22,16 @@ int main(int argc, char **argv)
     require(batches.last().size() > 30 && batches.last().size() <= 96, "tiny tail balanced without exceeding cap");
     const auto partial = parseBatch(QStringLiteral("translate"), QStringLiteral("{\"items\":[{\"n\":2,\"text\":\"二\"}]}"), 3);
     require(partial.error.isEmpty() && partial.texts.value(1) == QStringLiteral("二") && partial.missing.size() == 2, "partial success retained, only missing retried");
+    const auto wrapped = parseBatch("translate", QStringLiteral(R"(Result:
+```json
+{"items":[{"n":1,"text":"a,]b\\\"c,}",},],}
+```
+Done)"), 1);
+    require(wrapped.error.isEmpty() && wrapped.texts.value(0) == "a,]b\\\"c,}", "repair must preserve quoted text");
     for (const QString &bad : {QStringLiteral("{\"items\":[{\"n\":1,\"text\":\"A\"},{\"n\":1,\"text\":\"B\"}]}"),
          QStringLiteral("{\"items\":[{\"n\":0,\"text\":\"A\"}]}"), QStringLiteral("{\"items\":[{\"n\":1.1,\"text\":\"A\"}]}"),
          QStringLiteral("{\"items\":[{\"n\":\"1\",\"text\":\"A\"}]}"), QStringLiteral("{\"items\":[{\"n\":1,\"text\":12}]}"),
-         QStringLiteral("```json\n{\"items\":[]}\n```"), QStringLiteral("{\"items\":[")}) {
+         QStringLiteral("{\"items\":[]} {\"items\":[]}"), QStringLiteral("[{\"items\":[]}]"), QStringLiteral("{\"items\":[")}) {
         require(!parseBatch(QStringLiteral("translate"), bad, 2).error.isEmpty(), "malformed identity rejected");
     }
     require(parseBatch(QStringLiteral("review"), QStringLiteral("{\"changes\":[]}"), 10).error.isEmpty(), "empty correction is valid");
