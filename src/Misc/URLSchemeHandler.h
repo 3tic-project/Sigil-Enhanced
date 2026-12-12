@@ -30,8 +30,21 @@ class URLSchemeHandler : public QWebEngineUrlSchemeHandler
 {
 public:
     URLSchemeHandler(QObject *parent = nullptr);
+    // A preview profile serves just its current in-memory document. Other
+    // requests (stylesheets, images, etc.) continue to use the book files.
+    void setPreviewDocument(const QUrl &url, const QString &xhtml)
+    {
+        m_previewUrl = url;
+        m_previewText = xhtml;
+    }
+    QString previewDocument(const QUrl &url) const
+    {
+        return url == m_previewUrl ? m_previewText : QString();
+    }
     void requestStarted(QWebEngineUrlRequestJob *job) Q_DECL_OVERRIDE;
 private:
+    QUrl m_previewUrl;
+    QString m_previewText;
     bool can_polyfill_jxl;
 };
 #endif // URLSCHEMEHANDLER_H

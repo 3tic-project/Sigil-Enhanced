@@ -6934,6 +6934,7 @@ void MainWindow::SetNewBook(QSharedPointer<Book> new_book)
         m_Reports->accept();
     }
 #endif
+    if (m_Book && m_PreviewWindow) m_PreviewWindow->ClearBook();
     m_Book = new_book;
     if (m_AgentWorkspace) {
         m_AgentWorkspace->setBook(m_Book);

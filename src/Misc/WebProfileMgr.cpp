@@ -78,8 +78,7 @@ QWebEngineProfile*  WebProfileMgr::GetPreviewProfile(QObject *parent)
     preview_profile->settings()->setAttribute(QWebEngineSettings::LocalContentCanAccessRemoteUrls, (ss.remoteOn() == 1));
     preview_profile->settings()->setAttribute(QWebEngineSettings::FocusOnNavigationEnabled, false);
     
-    // Use both our URLInterceptor and our URLSchemeHandler
-    preview_profile->installUrlSchemeHandler("sigil", m_URLhandler);
+    // ViewPreview installs a private scheme handler for its current chapter.
     preview_profile->setUrlRequestInterceptor(m_URLint);
     preview_profile->clearHttpCache();
 

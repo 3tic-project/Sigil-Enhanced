@@ -11,6 +11,8 @@
 
 #include "ResourceObjects/TextResource.h"
 
+#include "Misc/URLSchemeHandler.h"
+
 namespace {
 void require(bool ok, const char *message)
 {
@@ -94,6 +96,22 @@ void lazyText(const QString &root)
     reopened.InitialLoad();
     require(reopened.GetText() == "updated", "Unopened edit not saved");
 }
+
+void previewIsolation()
+{
+    URLSchemeHandler first, second;
+    const QUrl old("sigil:///book/previous.xhtml");
+    const QUrl current("sigil:///book/current.xhtml");
+    first.setPreviewDocument(old, "previous");
+    second.setPreviewDocument(old, "other");
+    const QString large(14 * 1024 * 1024, 'x');
+    first.setPreviewDocument(current, large);
+    require(first.previewDocument(old).isEmpty() && first.previewDocument(current) == large,
+            "Stale chapter retained or large preview dropped");
+    first.setPreviewDocument({}, {});
+    require(first.previewDocument(current).isEmpty() && second.previewDocument(old) == "other",
+            "Clearing preview affected another profile");
+}
 }
 
 int main(int argc, char **argv)
@@ -104,6 +122,7 @@ int main(int argc, char **argv)
     try {
         settingsScopes(scratch.path());
         lazyText(scratch.path());
+        previewIsolation();
     } catch (const std::exception &error) {
         qCritical("%s", error.what());
         return 1;

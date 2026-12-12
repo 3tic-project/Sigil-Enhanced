@@ -40,7 +40,7 @@
 #include <QGuiApplication>
 #include <QDebug>
 
-#include "MainUI/MainApplication.h"
+#include "Misc/URLSchemeHandler.h"
 #include "Misc/WebProfileMgr.h"
 #include "Misc/SettingsStore.h"
 #include "Misc/Utility.h"
@@ -119,6 +119,8 @@ ViewPreview::ViewPreview(QWidget *parent, bool setbackground)
       m_overlay(new LoadingOverlay(this))
 {
     QWebEngineProfile* profile = WebProfileMgr::instance().GetPreviewProfile(this);
+    m_schemeHandler = new URLSchemeHandler(profile);
+    profile->installUrlSchemeHandler("sigil", m_schemeHandler);
     m_ViewWebPage = new WebEngPage(profile, this, setbackground);
     setPage(m_ViewWebPage);
     m_overlayDelay.setSingleShot(true);
@@ -474,6 +476,17 @@ bool ViewPreview::ExecuteCaretUpdate(const QString &caret_update)
     return false;
 }
 
+void ViewPreview::ClearBook()
+{
+    m_schemeHandler->setPreviewDocument({}, {});
+    m_xhtml_path.clear();
+    m_xhtml_to_load.clear();
+    m_pendingScrollToFragment.clear();
+    m_CustomSetDocumentInProgress = false;
+    m_LoadOkay = false;
+    HideOverlay();
+}
+
 void ViewPreview::CustomSetDocument(const QString &path, const QString &html, bool clear_the_cache)
 {
     if (html.isEmpty()) {
@@ -519,7 +532,10 @@ void ViewPreview::LoadCustomDocument()
     // on the <html> element. So we will silently add it if needed to ensure
     // no errors occur, to allow loading of html documents created outside of
     // Sigil as well as catering for section splits etc.
-    QString replaced_html = m_xhtml_to_load;
+    // The book may have closed while Chromium was clearing the profile.
+    if (m_xhtml_to_load.isEmpty()) return;
+    QString replaced_html = std::move(m_xhtml_to_load);
+    m_xhtml_to_load.clear();
     replaced_html = replaced_html.replace("<html>", "<html xmlns=\"http://www.w3.org/1999/xhtml\">");
 
     // Because of Chrome's silly 2MB url (GURL) size limit, we must create our own
@@ -529,16 +545,11 @@ void ViewPreview::LoadCustomDocument()
     //            "application/xhtml+xml;charset=UTF-8",
     //            QUrl::fromLocalFile(path));
 
-    // Since the replaced html has possibly been modified by injections for
-    // dark mode, mathml, and etc., there is no original file that matches
-    // this exact xhtml, so store it in an application level cache so that
-    // our sigil URLSchemeHandler can find it. 
-    MainApplication *mainApplication = qobject_cast<MainApplication *>(qApp);
+    // Replace the previous chapter even for oversized, unsaved documents.
     QUrl tgturl = QUrl::fromLocalFile(m_xhtml_path);
     tgturl.setScheme("sigil");
     tgturl.setHost("");
-    QString key = tgturl.toString();
-    mainApplication->saveInPreviewCache(key, replaced_html);
+    m_schemeHandler->setPreviewDocument(tgturl, replaced_html);
     page()->load(tgturl);
 }
 

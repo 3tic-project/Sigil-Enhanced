@@ -392,6 +392,13 @@ void PreviewWindow::CycleCustomCSS()
     ReloadPreview();
 }
 
+void PreviewWindow::ClearBook()
+{
+    m_zoomSettleTimer.stop();
+    m_updatingPage = false;
+    m_Preview->ClearBook();
+}
+
 bool PreviewWindow::UpdatePage(QString filename_url, QString text, QList<ElementIndex> location)
 {
     DBG qDebug() << "Entered PV UpdatePage with filename: " << filename_url;

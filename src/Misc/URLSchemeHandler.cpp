@@ -31,7 +31,6 @@
 #include <QImageReader>
 #include <QFileInfo>
 #include <QDebug>
-#include "MainUI/MainApplication.h"
 #include "Misc/MediaTypes.h"
 #include "Misc/Utility.h"
 #include "Misc/URLSchemeHandler.h"
@@ -60,9 +59,7 @@ void URLSchemeHandler::requestStarted(QWebEngineUrlRequestJob *request)
     QUrl url = request->requestUrl();
     QByteArray data;
     QString content_type;  // must NOT include ";charset=UTF-8"
-    QString key = url.toString();
-    MainApplication *mainApplication = qobject_cast<MainApplication *>(qApp);
-    QString xhtml = mainApplication->loadFromPreviewCache(key);
+    const QString xhtml = previewDocument(url);
     if (!xhtml.isEmpty()) {
         content_type = QString("application/xhtml+xml");
         data = xhtml.toUtf8();

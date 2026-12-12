@@ -34,6 +34,7 @@
 
 class QSize;
 class LoadingOverlay;
+class URLSchemeHandler;
 
 class ViewPreview : public QWebEngineView, public Viewer
 {
@@ -50,6 +51,7 @@ public:
 
     QSize sizeHint() const;
 
+    void ClearBook();
     void CustomSetDocument(const QString &path, const QString &html, bool clear_the_cache = false);
 
     bool IsLoadingFinished();
@@ -209,6 +211,7 @@ private:
     QTimer m_overlayDelay;
     bool m_reloadingChapter = false;
 
+    URLSchemeHandler *m_schemeHandler;
     QString m_xhtml_to_load;
     QString m_xhtml_path;
     enum class CacheState { Idle, Unloading, Clearing };

@@ -95,16 +95,6 @@ MainApplication::MainApplication(int &argc, char **argv)
     }
 }
 
-void MainApplication::saveInPreviewCache(const QString &key, const QString& xhtml)
-{
-    m_PreviewCache[key] = xhtml;
-}
-
-QString MainApplication::loadFromPreviewCache(const QString &key)
-{
-    return m_PreviewCache.value(key, ""); 
-}
-
 bool MainApplication::event(QEvent *pEvent)
 {
     if (pEvent->type() == QEvent::ApplicationActivate) {
