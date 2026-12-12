@@ -13,6 +13,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStringDecoder>
@@ -218,31 +219,101 @@ Result ProjectStore::listFiles(const QString &id, int offset) const
     return project;
 }
 
-Result ProjectStore::read(const QString &id, const QString &path, int offset) const
+static Result readText(const QString &root, const QString &path, QString &text)
+{
+    QString target;
+    if (!safeProjectPath(root, path, &target)) {
+        return error("WORKSPACE_PATH_INVALID", "Provide a safe, relative project path.");
+    }
+    QFile file(target);
+    if (!QFileInfo(target).isFile() || !file.open(QIODevice::ReadOnly)) {
+        return error("FILE_UNAVAILABLE", "Could not open project file.");
+    }
+    const QByteArray bytes = file.read(MaxTextBytes + 1);
+    if (bytes.size() > MaxTextBytes || file.error() != QFile::NoError) {
+        return error("FILE_UNAVAILABLE", "Could not read a complete file within 128 KiB.");
+    }
+    QStringDecoder decode(QStringDecoder::Utf8, QStringConverter::Flag::Stateless | QStringConverter::Flag::ConvertInitialBom);
+    text = decode(bytes);
+    if (decode.hasError() || text.contains(QChar::Null)) return error("NOT_TEXT", "The file is not UTF-8 text.");
+    return {};
+}
+
+Result ProjectStore::read(const QString &id, const QString &path, int offset, int startLine, int endLine) const
 {
     const auto project = m_projects.constFind(id);
     if (project == m_projects.cend()) return missing();
-    QString target;
-    if (!safeProjectPath(project->directory, path, &target)) {
-        return error(QStringLiteral("WORKSPACE_PATH_INVALID"), QStringLiteral("Provide a safe, relative project path."));
-    }
-    const QFileInfo info(target);
-    QFile file(target);
-    if (!info.isFile() || info.size() > MaxTextBytes || !file.open(QIODevice::ReadOnly)) {
-        return error(QStringLiteral("FILE_UNAVAILABLE"), QStringLiteral("The file is missing or exceeds the project text limit."));
-    }
-    QStringDecoder decode(QStringDecoder::Utf8);
-    const QString text = decode(file.read(MaxTextBytes + 1));
-    if (decode.hasError() || text.contains(QChar::Null)) return error(QStringLiteral("NOT_TEXT"), QStringLiteral("The file is not UTF-8 text."));
+    QString text;
+    const Result loaded = readText(project->directory, path, text);
+    if (!loaded.ok()) return loaded;
+    if (startLine && offset) return error("INVALID_ARGUMENT", "Use start_line or offset_utf16.");
+    const auto lineStart = [&text](int line) {
+        int position = 0;
+        for (int i = 1; i < line; ++i) {
+            position = text.indexOf(QLatin1Char('\n'), position) + 1;
+            if (!position) return -1;
+        }
+        return position;
+    };
+    if (startLine) offset = lineStart(startLine);
     if (offset < 0 || offset > text.size() || (offset < text.size() && text.at(offset).isLowSurrogate())) {
-        return error(QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("The offset is outside the text or splits a Unicode character."));
+        return error("INVALID_ARGUMENT", "Offset outside the text or splitting a Unicode character.");
     }
-    qsizetype end = qMin<qsizetype>(offset + 768, text.size());
-    if (end < text.size() && text.at(end).isLowSurrogate()) --end;
+    const int first = 1 + QStringView(text).left(offset).count(QLatin1Char('\n'));
+    if (endLine && endLine < first) return error("INVALID_ARGUMENT", "Invalid line range.");
+    int limit = text.size();
+    if (endLine && endLine <= limit) {
+        const int after = lineStart(endLine + 1);
+        if (after >= 0) limit = after;
+    }
+    // Leave space for the tool envelope inside HistoryAssembler's 8 KiB projection.
     QJsonObject data{{"project_id", id}, {"path", path}, {"revision", project->revision},
-                     {"offset_utf16", offset}, {"text", text.mid(offset, end - offset)}};
-    if (end < text.size()) data.insert("next_offset_utf16", end);
+                     {"offset_utf16", offset}, {"start_line", first}};
+    int end = qMin(offset + 8192, limit);
+    for (;;) {
+        if (end < limit && text.at(end).isLowSurrogate()) --end;
+        data.insert("text", text.mid(offset, end - offset));
+        if (QJsonDocument(data).toJson(QJsonDocument::Compact).size() <= 7600) break;
+        if (end <= offset + 1) return error("INVALID_ARGUMENT", "Path exceeds page budget.");
+        end = offset + (end - offset) * 7 / 8;
+    }
+    if (end < limit) data.insert("next_offset_utf16", end);
     return {{}, {}, data};
+}
+
+Result ProjectStore::patch(const QString &id, const QString &path, const QString &search,
+                           const QString &replacement, qint64 expectedRevision)
+{
+    const auto project = m_projects.constFind(id);
+    if (project == m_projects.cend()) return missing();
+    if (project->revision != expectedRevision) return error("STALE_PROJECT_REVISION", "Read the current revision.");
+    QString text;
+    const Result loaded = readText(project->directory, path, text);
+    if (!loaded.ok()) return loaded;
+    const auto at = text.indexOf(search);
+    if (search.isEmpty() || at < 0 || text.indexOf(search, at + 1) >= 0) {
+        return error("PATCH_CONTEXT_MISMATCH", "Provide exactly one matching nonempty search string.");
+    }
+    text.replace(at, search.size(), replacement);
+    return write(id, path, text, expectedRevision);
+}
+
+Result ProjectStore::removeOrRename(const QString &id, const QString &path, const QString &destination,
+                                    qint64 expectedRevision)
+{
+    auto project = m_projects.find(id);
+    if (project == m_projects.end()) return missing();
+    if (project->revision != expectedRevision) return error("STALE_PROJECT_REVISION", "Read the current revision.");
+    QString source, target;
+    if (!safeProjectPath(project->directory, path, &source) || !QFileInfo(source).isFile()
+        || (!destination.isEmpty() && (!safeProjectPath(project->directory, destination, &target)
+                                       || QFileInfo::exists(target)))) {
+        return error("WORKSPACE_PATH_INVALID", "Provide an existing project file and an unused relative destination.");
+    }
+    const bool done = destination.isEmpty() ? QFile::remove(source)
+        : QDir().mkpath(QFileInfo(target).absolutePath()) && QFile::rename(source, target);
+    if (!done) return error("WORKSPACE_WRITE_FAILED", "Could not delete or rename the project file.");
+    return {{}, {}, {{"project_id", id}, {"path", path}, {"destination", destination}, {"revision", ++project->revision}}};
 }
 
 Result ProjectStore::write(const QString &id, const QString &path, const QString &text, qint64 expectedRevision)

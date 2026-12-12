@@ -744,6 +744,7 @@ stdout、stderr 和宿主终态。
 | `plugin.project.create` | 新建带清单和入口的工程，默认 Live v2。需要上游兼容时显式指定 `legacy-v1` |
 | `plugin.project.list` / `plugin.project.import` | 续用当前书籍的工程，或复制已安装插件以便修改 |
 | `plugin.fs.list` / `plugin.fs.read` / `plugin.fs.write` | 按工程 ID 查看和编辑相对路径；写入校验工程 revision |
+| `plugin.fs.patch` / `plugin.fs.rename` / `plugin.fs.delete` | 在临时工程内唯一精确替换、移动到空闲路径或删除文件。每次成功修改递增 revision。读取支持从 1 开始的闭区间行号，按 JSON 字节预算分页，续页改用 next_offset_utf16 并保留 end_line |
 | `plugin.api.search` / `plugin.api.read` | 查询随应用附带的 v1、v2、OpenRPC 和 Python 库资料 |
 | `plugin.env.probe` | 通过当前配置的 Live Python 查询版本和模块可发现性 |
 | `plugin.test.run` | 构建并通过真实 Live launcher 运行同一个候选 ZIP，读取当前 EPUB 的内存内容 |

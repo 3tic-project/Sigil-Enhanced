@@ -4,7 +4,7 @@ version: 1
 description: Create, update and test Sigil plugins for the open Book. Use for 编写插件, 插件 API, 插件升级, and plugin development.
 triggers: [插件, 外掛, plugin, plugins, live v2, legacy v1]
 requires_capabilities: [plugin.api.search, plugin.project.create, plugin.fs.write, plugin.package.build, plugin.test.run]
-allowed-tools: [plugin.api.search, plugin.api.read, plugin.env.probe, plugin.project.create, plugin.project.list, plugin.project.import, plugin.fs.list, plugin.fs.read, plugin.fs.write, plugin.test.run, plugin.package.build, plugin.release.inspect, plugin.install, plugin.update, plugin.version.list]
+allowed-tools: [plugin.api.search, plugin.api.read, plugin.env.probe, plugin.project.create, plugin.project.list, plugin.project.import, plugin.fs.list, plugin.fs.read, plugin.fs.write, plugin.fs.patch, plugin.fs.rename, plugin.fs.delete, plugin.test.run, plugin.package.build, plugin.release.inspect, plugin.install, plugin.update, plugin.version.list]
 requires_book: true
 metadata:
   sigil.category: "plugin"
@@ -19,7 +19,10 @@ metadata:
    `plugin.project.import` for an installed plugin. For new work, use
    `plugin.project.create`. The host supplies the temporary workspace and
    starter manifest. Reserve a path picker for an actual external input or a
-   user-specified destination. Use `plugin.fs.write` for source edits.
+   user-specified destination. Use `plugin.fs.write` for complete files.
+   Prefer `plugin.fs.patch` with unique exact context for small edits. Read
+   inclusive line ranges with `start_line` and `end_line`. Use the latest
+   project revision for each write, patch, rename or delete.
 3. Prefer the native v2 UI API and standard library when they fit the request.
    Match the requested outputs and scope. During API migration preserve the
    previous counting rules, report format and other behavior unless the user

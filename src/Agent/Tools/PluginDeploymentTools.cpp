@@ -52,7 +52,7 @@ public:
         for (auto it = arguments.begin(); it != arguments.end(); ++it) {
             const QString type = properties.value(it.key()).toObject().value("type").toString();
             if (type == QLatin1String("string") && it.value().isString()
-                && (it.key() == QLatin1String("text") || !it.value().toString().isEmpty())) continue;
+                && (it.key() == QLatin1String("text") || it.key() == QLatin1String("replace") || !it.value().toString().isEmpty())) continue;
             if (type == QLatin1String("integer") && it.value().toInt(-1) >= 0) continue;
             if (type == QLatin1String("array") && it.value().isArray()) continue;
             return ToolResult::failure(QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("Invalid %1.").arg(it.key()));
@@ -319,11 +319,12 @@ void registerPluginDeploymentTools(ToolRegistry *registry, SigilBookWorkspace *w
             [workspace](const QJsonObject &args) {
                 return workspace->pluginProjects().listFiles(args.value("project_id").toString(), args.value("offset").toInt());
             });
-        add("plugin.fs.read", "Read a UTF-8 source file by relative path. Follow next_offset_utf16.",
-            {{"project_id", String}, {"path", String}, {"offset_utf16", Integer}}, {"project_id", "path"}, ToolRisk::Read,
+        add("plugin.fs.read", "Read a UTF-8 source file by relative path. Optional one-based inclusive start_line/end_line. Continue with next_offset_utf16 instead of start_line and repeat end_line.",
+            {{"project_id", String}, {"path", String}, {"offset_utf16", Integer}, {"start_line", Integer}, {"end_line", Integer}}, {"project_id", "path"}, ToolRisk::Read,
             [workspace](const QJsonObject &args) {
                 return workspace->pluginProjects().read(args.value("project_id").toString(), args.value("path").toString(),
-                                                        args.value("offset_utf16").toInt());
+                                                        args.value("offset_utf16").toInt(), args.value("start_line").toInt(),
+                                                        args.value("end_line").toInt());
             });
         add("plugin.fs.write", "Create or replace a UTF-8 project file by relative path and expected revision. Returns the next project revision.",
             {{"project_id", String}, {"path", String}, {"text", String}, {"expected_revision", Integer}},
@@ -332,6 +333,27 @@ void registerPluginDeploymentTools(ToolRegistry *registry, SigilBookWorkspace *w
                 return workspace->pluginProjects().write(args.value("project_id").toString(), args.value("path").toString(),
                     args.value("text").toString(), args.value("expected_revision").toInteger());
             });
+        add("plugin.fs.patch", "Replace one exact unique search string in a UTF-8 project file.",
+            {{"project_id", String}, {"path", String}, {"search", String}, {"replace", String}, {"expected_revision", Integer}},
+            {"project_id", "path", "search", "replace", "expected_revision"}, ToolRisk::ReversibleEdit,
+            [workspace](const QJsonObject &args) {
+                return workspace->pluginProjects().patch(args.value("project_id").toString(), args.value("path").toString(),
+                    args.value("search").toString(), args.value("replace").toString(), args.value("expected_revision").toInteger());
+            });
+        for (bool rename : {false, true}) {
+            QJsonObject properties{{"project_id", String}, {"path", String}, {"expected_revision", Integer}};
+            QJsonArray required{"project_id", "path", "expected_revision"};
+            if (rename) {
+                properties.insert("destination", String);
+                required.append("destination");
+            }
+            add(rename ? "plugin.fs.rename" : "plugin.fs.delete",
+                rename ? "Move one project file to an unused relative destination." : "Delete one temporary project file.",
+                properties, required, ToolRisk::ReversibleEdit, [workspace](const QJsonObject &args) {
+                    return workspace->pluginProjects().removeOrRename(args.value("project_id").toString(),
+                        args.value("path").toString(), args.value("destination").toString(), args.value("expected_revision").toInteger());
+                });
+        }
         add("plugin.test.run",
             "Build and run the exact candidate using the Live v2 launcher against the current in-memory Book. Read-only smoke test for edit and validation commands. Interactive presentation is skipped.",
             {{"project_id", String}, {"timeout_ms", Integer}, {"expected_source_digest", String}},

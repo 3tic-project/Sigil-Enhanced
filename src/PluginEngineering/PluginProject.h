@@ -28,7 +28,11 @@ public:
     Result describe(const QString &id) const;
     Result list(int offset) const;
     Result listFiles(const QString &id, int offset) const;
-    Result read(const QString &id, const QString &path, int offset) const;
+    Result read(const QString &id, const QString &path, int offset, int startLine = 0, int endLine = 0) const;
+    Result patch(const QString &id, const QString &path, const QString &search, const QString &replacement,
+                 qint64 expectedRevision);
+    Result removeOrRename(const QString &id, const QString &path, const QString &destination,
+                          qint64 expectedRevision);
     Result write(const QString &id, const QString &path, const QString &text, qint64 expectedRevision);
 
 private:

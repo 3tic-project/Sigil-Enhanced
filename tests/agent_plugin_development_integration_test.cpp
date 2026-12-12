@@ -160,6 +160,35 @@ int main(int argc, char **argv)
         require(legacyProject.value("runtime") == "legacy-v1" && QFileInfo::exists(legacyBuild.value("zip_path").toString())
                     && execute("plugin.test.run", {{"project_id", legacyProject.value("project_id")}}).code == "TEST_NOT_AVAILABLE",
                 "Explicit Legacy v1 authoring failed or reported a Live v2 smoke result");
+        QJsonObject args{{"project_id", legacyProject.value("project_id")}, {"path", "test.py"}};
+        auto mutation = args;
+        mutation["expected_revision"] = 1;
+        mutation["text"] = QString(6100, 'x').append("\naaa\n𠮷");
+        checked(execute("plugin.fs.write", mutation));
+        require(checked(execute("plugin.fs.read", args)).value("text") == mutation.value("text"), "Small source was truncated");
+        args["start_line"] = 2;
+        args["end_line"] = 2;
+        require(checked(execute("plugin.fs.read", args)).value("text") == "aaa\n", "Bad line range");
+        mutation.remove("text");
+        mutation["expected_revision"] = 2;
+        mutation["search"] = "aa";
+        mutation["replace"] = "";
+        require(execute("plugin.fs.patch", mutation).code == "PATCH_CONTEXT_MISMATCH", "Overlapping matches accepted");
+        mutation["search"] = "aaa";
+        checked(execute("plugin.fs.patch", mutation));
+        require(checked(execute("plugin.fs.read", args)).value("text") == "\n", "Wrong patch");
+        mutation.remove("search");
+        mutation.remove("replace");
+        mutation["expected_revision"] = 3;
+        mutation["destination"] = "../unsafe";
+        require(!execute("plugin.fs.rename", mutation).ok, "Unsafe destination accepted");
+        mutation["destination"] = "tests/test.py";
+        checked(execute("plugin.fs.rename", mutation));
+        mutation["path"] = mutation.take("destination");
+        require(execute("plugin.fs.delete", mutation).code == "STALE_PROJECT_REVISION", "Stale delete");
+        mutation["expected_revision"] = 4;
+        checked(execute("plugin.fs.delete", mutation));
+        require(PermissionPolicy().evaluate(AgentMode::Ask, tools.find("plugin.fs.delete")->descriptor()) == PermissionAction::Deny, "Ask may not delete files");
         const auto projects = checked(execute("plugin.project.list"));
         const auto files = checked(execute("plugin.fs.list", {{"project_id", id}}));
         require(projects.value("total") == 2 && files.value("total") == 2,
