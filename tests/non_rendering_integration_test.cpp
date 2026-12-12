@@ -1,42 +1,102 @@
 // Linked against the application objects so these exercise the actual INI,
 // resource, Hunspell and PCRE2 implementations.
 #include "EmbedPython/EmbeddedPython.h"
-#include "MainUI/MainApplication.h"
-#include "BookManipulation/FolderKeeper.h"
-#include "Importers/ImportEPUB.h"
-#include "ResourceObjects/HTMLResource.h"
-#include "ResourceObjects/OPFResource.h"
-#include "BuiltinPlugins/VerticalToHorizontalConverter.h"
-#include "BuiltinPlugins/EpubStructureNormalizer.h"
+
 #include <QApplication>
 #include <QDir>
+#include <QElapsedTimer>
+#include <QFileInfo>
+#include <algorithm>
 #include <QFile>
-#include <QTemporaryDir>
-#include <future>
 #include <QSemaphore>
+#include <QTemporaryDir>
 #include <QThreadPool>
+#include <future>
 #include <stdexcept>
 
-#include "Misc/SettingsStore.h"
-
-#include "ResourceObjects/TextResource.h"
-
-#include "Misc/URLSchemeHandler.h"
-
-#include "Misc/SpellCheck.h"
-
-#include "PCRE2/PCRECache.h"
-#include "Misc/SearchOperations.h"
-
-#include "Misc/WatchedFile.h"
-
-#include "MainUI/BookTaskProgress.h"
+#include "BookManipulation/FolderKeeper.h"
 #include "BuiltinPlugins/BrParagraphNormalizer.h"
+#include "BuiltinPlugins/EpubStructureNormalizer.h"
+#include "BuiltinPlugins/VerticalToHorizontalConverter.h"
+#include "Importers/ImportEPUB.h"
+#include "MainUI/BookTaskProgress.h"
+#include "MainUI/MainApplication.h"
+#include "Misc/SearchOperations.h"
+#include "Misc/SettingsStore.h"
+#include "Misc/SpellCheck.h"
+#include "Misc/URLSchemeHandler.h"
+#include "Misc/Utility.h"
+#include "Misc/WatchedFile.h"
+#include "PCRE2/PCRECache.h"
+#include "ResourceObjects/HTMLResource.h"
+#include "ResourceObjects/OPFResource.h"
+#include "ResourceObjects/TextResource.h"
 
 namespace {
 void require(bool ok, const char *message)
 {
     if (!ok) throw std::runtime_error(message);
+}
+
+// Same-process comparisons with result checks. Timings are informational,
+// never pass/fail thresholds for slower or busier CI machines.
+void benchmark(const QString &root)
+{
+    auto measure = [](const char *label, int expected, auto work) {
+        QList<double> times;
+        for (int i = 0; i < 5; ++i) {
+            QElapsedTimer timer;
+            timer.start();
+            const auto actual = work();
+            times.append(timer.nsecsElapsed() / 1000000.0);
+            require(actual == expected, "Benchmark produced incorrect results");
+        }
+        std::sort(times.begin(), times.end());
+        qInfo() << label << "median ms" << times.at(2);
+    };
+    SettingsStore().setValue("perf", 42);
+    const QString basename = QFileInfo(SettingsStore().backend().fileName()).fileName();
+    measure("10000 QSettings reads", 420000, [&] {
+        int total = 0;
+        for (int i = 0; i < 10000; ++i) {
+            QSettings ini(Utility::DefinePrefsDir() + "/" + basename, QSettings::IniFormat);
+            total += ini.value("perf").toInt();
+        }
+        return total;
+    });
+    measure("10000 SettingsStore reads", 420000, [] {
+        int total = 0;
+        for (int i = 0; i < 10000; ++i) total += SettingsStore().value("perf").toInt();
+        return total;
+    });
+
+    const QString sample = QStringLiteral("First line of text: Cat321 \U0001f431 \n").repeated(10000);
+    SPCRE regular("(Cat)([0-9]+)");
+    SPCRE interpreter("(*NO_JIT)(Cat)([0-9]+)");
+    PCRE2_SIZE size = 0;
+    pcre2_pattern_info_16(regular.getCompiledPattern(), PCRE2_INFO_JITSIZE, &size);
+    qInfo() << "JIT code bytes" << size;
+    for (auto *regex : {&interpreter, &regular}) {
+        measure(regex == &regular ? "200000 default matches" : "200000 interpreter matches", 200000, [&] {
+            int count = 0;
+            for (int i = 0; i < 20; ++i) count += regex->countMatches(sample);
+            return count;
+        });
+    }
+
+    const QString source = sample.left(4096);
+    for (bool open : {false, true}) {
+        measure(open ? "500 chapters materialized" : "500 chapters lazy", open ? 500 : 0, [&] {
+            QObject book;
+            for (int i = 0; i < 500; ++i) {
+                auto *item = new TextResource(root, root + "/" + QString::number(i), &book);
+                item->SetText(source);
+                if (open) item->GetTextDocumentForWriting();
+                require(item->GetText() == source, "Materialization changed the chapter");
+            }
+            return book.findChildren<TextDocument *>().size();
+        });
+    }
 }
 
 void settingsScopes(const QString &root)
@@ -356,6 +416,7 @@ int main(int argc, char **argv)
     if (!scratch.isValid() || qEnvironmentVariableIsEmpty("SIGIL_PREFS_DIR")) return 2;
     MainApplication app(argc, argv);
     try {
+        if (qEnvironmentVariableIsSet("SIGIL_TEST_NON_RENDERING_BENCHMARK")) benchmark(scratch.path());
         settingsScopes(scratch.path());
         lazyText(scratch.path());
         previewIsolation();
