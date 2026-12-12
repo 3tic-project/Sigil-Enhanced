@@ -19,6 +19,7 @@
 **
 *************************************************************************/
 
+#include <algorithm>
 #include <QChar>
 #include <QString>
 #include <QStringList>
@@ -182,16 +183,11 @@ int TagLister::findCloseTagForOpen(int i)
 // so this can return -1 meaning none exists
 int TagLister::findLastTagOnOrBefore(int pos)
 {
-    // find that tag that starts immediately **after** pos and then
-    // then use its predecessor 
-    int i = 0;
-    TagLister::TagInfo ti = m_Tags.at(i);
-    while((ti.pos <= pos) && (ti.len != -1)) {
-        i++;
-        ti = m_Tags.at(i);
-    }
-    i--;
-    return i;
+    // The trailing sentinel is not part of the ordered source ranges.
+    if (m_Tags.isEmpty()) return -1;
+    auto next = std::upper_bound(m_Tags.cbegin(), m_Tags.cend() - 1, pos,
+        [](int offset, const TagInfo &tag) { return offset < tag.pos; });
+    return int(next - m_Tags.cbegin()) - 1;
 }
 
 // this routine can return -1 meaning none exists
@@ -203,40 +199,13 @@ int TagLister::findLastOpenOrSingleTagThatContainsYou(int pos)
     if (bpos > m_bodyEndPos) bpos = m_bodyEndPos;
     if (bpos < m_bodyStartPos) bpos = m_bodyStartPos;
 
-    int k = findLastTagOnOrBefore(bpos);
-    TagLister::TagInfo ti = m_Tags.at(k);
-
-    // test if it contains you
-    // if bpos inside a single tag use it
-    if (ti.ttype == "single") {
-        if ((bpos >= ti.pos) && (bpos < ti.pos + ti.len)) return k;
+    // Preview uses the nearest preceding opening or single tag even when
+    // the caret is past its end. There is no need to locate its closing tag.
+    for (int i = findLastTagOnOrBefore(bpos); i >= 0; --i) {
+        const auto &type = m_Tags.at(i).ttype;
+        if (type == QL1SV("begin") || type == QL1SV("single")) return i;
     }
-
-    // if bpos inside a begin tag and a child of it, use it
-    if (ti.ttype == "begin") {
-        int ci  = findCloseTagForOpen(k);
-        if (ci != -1) {
-            TagLister::TagInfo cls = m_Tags.at(ci);
-            if ((bpos >= ti.pos) && (bpos < (cls.pos + cls.len))) return k;
-        }
-    }
-
-    // ow. start search at last tag on or before and stop for closest single or begin tag
-    int i = k;
-    bool found = false;
-    while ((i >= 0) && !found) {
-        TagLister::TagInfo ti = m_Tags.at(i);
-        if (ti.ttype == "single") {
-            found = true;
-        }
-        if (ti.ttype == "begin") {
-            found = true;
-        }
-        // if not found try the preceding tag
-        if (!found) i = i - 1;
-    }
-    if (!found) return -1;
-    return i;
+    return -1;
 }
 
 // this routine can return -1 meaning none exists
@@ -273,13 +242,10 @@ QString TagLister::GeneratePathToTag(int pos)
 // So finding first tag on or after a pos will always work
 int TagLister::findFirstTagOnOrAfter(int pos)
 {
-    int i = 0;
-    TagLister::TagInfo ti = m_Tags.at(i);
-    while((ti.pos + ti.len <= pos) && (ti.len != -1)) {
-        i++;
-        ti = m_Tags.at(i);
-    }
-    return i;
+    if (m_Tags.isEmpty()) return 0;
+    auto next = std::upper_bound(m_Tags.cbegin(), m_Tags.cend() - 1, pos,
+        [](int offset, const TagInfo &tag) { return offset < tag.pos + tag.len; });
+    return int(next - m_Tags.cbegin());
 }
 
 

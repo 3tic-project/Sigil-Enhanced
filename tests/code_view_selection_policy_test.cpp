@@ -45,6 +45,34 @@ static void RequireSelection(const QString &source, const QString &needle,
             "Outer element range is invalid");
 }
 
+static void TestTagLookupBoundaries()
+{
+    TagLister tags;
+    for (const auto &source : {QString(), QStringLiteral("no tags"),
+                               QStringLiteral("前<p>文<br/>字</p><!--x-->尾<unfinished"),
+                               QStringLiteral("<html><body><p\n id='a'>𠮷</p><img/></body></html>")}) {
+        tags.reloadLister(source);
+        const int sentinel = int(tags.size()) - 1;
+        for (int pos = -1; pos <= source.size() + 1; ++pos) {
+            int last = -1;
+            int first = sentinel;
+            for (int i = 0; i < sentinel; ++i) {
+                const auto &tag = tags.at(i);
+                if (tag.pos <= pos) last = i;
+                if (first == sentinel && tag.pos + tag.len > pos) first = i;
+            }
+            Require(tags.findLastTagOnOrBefore(pos) == last, "Wrong tag start at caret");
+            Require(tags.findFirstTagOnOrAfter(pos) == first, "Wrong tag end at caret");
+        }
+    }
+    Require(tags.GeneratePathToTag(tags.getSource().indexOf(QStringLiteral("𠮷"))) ==
+                QStringLiteral("html 0,body 0,p -1"), "Lost multiline paragraph at caret");
+    Require(tags.GeneratePathToTag(tags.getSource().size()) ==
+                QStringLiteral("html 0,body 1,img -1"), "Lost final single element after body");
+    tags.reloadLister(QStringLiteral("no tags"));
+    Require(tags.GeneratePathToTag(0) == QStringLiteral("html -1"), "Missing tag fallback failed");
+}
+
 static void TestParagraphsAndInlineMarkup()
 {
     const QString source = QString::fromUtf8(
@@ -337,6 +365,7 @@ static void TestUnicodeAndWarmIndexPerformance()
 int main()
 {
     try {
+        TestTagLookupBoundaries();
         TestParagraphsAndInlineMarkup();
         TestElementBoundaries();
         TestComplexListAndBlockquoteFallbacks();
