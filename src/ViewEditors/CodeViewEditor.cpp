@@ -952,32 +952,22 @@ int CodeViewEditor::GetCursorColumn() const
 
 int CodeViewEditor::GetCursorCodepoint() const
 {
-    int pos = GetCursorPosition();
-    QString src = toPlainText();
-    if ((pos >= 0) && (pos < src.length())) {
-        QChar c = src.at(pos);
-	if (!c.isSurrogate()) {
-	    return (int) c.unicode();
-	}
-        if (c.isHighSurrogate()) {
-	    if (pos + 1 < src.length()) {
-	        QChar c2 = src.at(pos+1);
-		if (c2.isLowSurrogate()) {
-		    return (int) QChar::surrogateToUcs4(c, c2);
-		}
-	    }
-	    return -1;
-	} else if (c.isLowSurrogate()) {
-	    if (pos - 1 >= 0) {
-	        QChar c2 = src.at(pos-1);
-		if (c2.isHighSurrogate()) {
-		    return (int) QChar::surrogateToUcs4(c2, c);
-		}
-	    }
-	    return -1;
-	}
-    }
-    return -1;
+    const int pos = GetCursorPosition();
+    const int length = document()->characterCount() - 1; // Exclude Qt's final paragraph separator.
+    if (!m_isLoadFinished || pos < 0 || pos >= length) return -1;
+
+    const QChar ch = document()->characterAt(pos);
+    // Match TextDocument::toText() without copying the entire chapter.
+    if (ch == QChar::ParagraphSeparator || ch == QChar::LineSeparator
+        || ch.unicode() == 0xfdd0 || ch.unicode() == 0xfdd1) return '\n';
+    if (!ch.isSurrogate()) return ch.unicode();
+
+    const int start = ch.isHighSurrogate() ? pos : pos - 1;
+    if (start < 0 || start + 1 >= length) return -1;
+    const QChar high = document()->characterAt(start);
+    const QChar low = document()->characterAt(start + 1);
+    if (!high.isHighSurrogate() || !low.isLowSurrogate()) return -1;
+    return int(QChar::surrogateToUcs4(high, low));
 }
 
 

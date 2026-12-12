@@ -119,6 +119,21 @@ static void Load(TestCodeViewEditor &editor, const QString &source, bool is_xhtm
     MainApplication::processEvents();
 }
 
+static void TestCursorCodepoints()
+{
+    TestTextDocument document;
+    TestCodeViewEditor editor(document);
+    Load(editor, QStringLiteral("文\u00a0\n𠮷\u2028a"));
+    const QList<int> expected{0x6587, 0xa0, '\n', 0x20bb7, 0x20bb7, '\n', 'a', -1};
+    QTextCursor cursor(&document);
+    for (int pos = 0; pos < expected.size(); ++pos) {
+        cursor.setPosition(pos);
+        editor.setTextCursor(cursor);
+        Require(editor.GetCursorCodepoint() == expected.at(pos),
+                "Caret status does not match the source codepoint");
+    }
+}
+
 static void TestXhtmlHighlighting()
 {
     SettingsStore settings;
@@ -503,6 +518,7 @@ int main(int argc, char **argv)
         TestSelectedTextDrag();
         TestCaretPathsAndTagHighlighting();
         TestXhtmlHighlighting();
+        TestCursorCodepoints();
     } catch (const std::exception &error) {
         qCritical("%s", error.what());
         return 1;
