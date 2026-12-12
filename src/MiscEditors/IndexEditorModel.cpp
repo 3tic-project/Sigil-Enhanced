@@ -25,7 +25,7 @@
 #include <QByteArray>
 #include <QFile>
 #include <QDataStream>
-#include <QtCore/QTime>
+#include "Misc/WatchedFile.h"
 
 #include "sigil_constants.h"
 #include "Misc/Utility.h"
@@ -131,16 +131,7 @@ void IndexEditorModel::ClearData()
 
 void IndexEditorModel::SettingsFileChanged(const QString &path) const
 {
-    // The file may have been deleted prior to writing a new version - give it a chance to write.
-    QTime wake_time = QTime::currentTime().addMSecs(1000);
-
-    while (!QFile::exists(path) && QTime::currentTime() < wake_time) {
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
-    }
-
-    // The signal is also received after resource files are removed / renamed,
-    // but it can be safely ignored because QFileSystemWatcher automatically stops watching them.
-    if (QFile::exists(path)) {
+    WatchedFile::whenAvailable(this, path, [this, path] {
         // Some editors write the updated contents to a temporary file
         // and then atomically move it over the watched file.
         // In this case QFileSystemWatcher loses track of the file, so we have to add it again.
@@ -150,7 +141,7 @@ void IndexEditorModel::SettingsFileChanged(const QString &path) const
 
         instance().LoadInitialData();
         emit SettingsFileUpdated();
-    }
+    });
 }
 
 void IndexEditorModel::LoadInitialData(const QString &filename)

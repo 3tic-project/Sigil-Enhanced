@@ -18,6 +18,8 @@
 #include "PCRE2/PCRECache.h"
 #include "Misc/SearchOperations.h"
 
+#include "Misc/WatchedFile.h"
+
 namespace {
 void require(bool ok, const char *message)
 {
@@ -185,6 +187,27 @@ void searches(const QString &root)
         require(!text->HasChangesSinceBookSave(), "Lost original after second undo");
     }
 }
+
+void watchedFiles(const QString &root)
+{
+    const QString path = root + "/atomic.ini";
+    QObject owner;
+    QEventLoop loop;
+    bool delivered = false;
+    bool stale = false;
+    {
+        QObject closing;
+        WatchedFile::whenAvailable(&closing, path, [&] { stale = true; });
+    }
+    WatchedFile::whenAvailable(&owner, path, [&] { delivered = true; loop.quit(); });
+    require(!delivered, "Watcher blocked on an absent file");
+    QFile file(path);
+    require(file.open(QIODevice::WriteOnly), "Cannot emulate atomic rename");
+    file.close();
+    QTimer::singleShot(1500, &loop, &QEventLoop::quit);
+    loop.exec();
+    require(delivered && !stale, "Watcher failed or called back after owner destruction");
+}
 }
 
 int main(int argc, char **argv)
@@ -198,6 +221,7 @@ int main(int argc, char **argv)
         previewIsolation();
         spelling();
         searches(scratch.path());
+        watchedFiles(scratch.path());
     } catch (const std::exception &error) {
         qCritical("%s", error.what());
         return 1;
