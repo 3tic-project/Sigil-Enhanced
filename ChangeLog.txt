@@ -1,7 +1,36 @@
-Sigil-Enhanced-2.8.6.E16
+Sigil-Enhanced-2.8.6.E17
+   New Features
+     - Open a stylesheet in a separate window from the Book Browser. The floating window and
+       the regular CSS tab share edits, undo history, and live Preview updates.
+     - Let the Agent request text samples, book files, paths, or answers and resume the same turn.
+       Agent plugin projects belong to the open book and use Live v2 by default.
+     - Added persistent plugin run logs, reproducible plugin ZIPs, and plugin version history with
+       support for restoring a saved version.
+     - Added an option to include image alt text in TXT exports. It is off by default.
+
+   Performance and Responsiveness
+     - Reuse tag positions, source text, and XML checks in Code View. Reduce highlighting work
+       on long lines and combine repeated keyboard scroll requests to Preview.
+     - Defer editor document creation for unopened chapters. Keep in-memory Preview content
+       scoped to the active chapter of each profile and clear it when switching books.
+     - Reuse settings backends per thread and cache spelling results until dictionary changes.
+     - Enable PCRE2 JIT where supported. Parallelize full-book counts and replacement planning
+       on text snapshots, then check for conflicting edits before applying changes in order.
+     - Run paragraph, layout, and EPUB structure analysis in the background. Allow cancellation
+       before changes are applied.
+     - Replace validation busy-waiting and file-watcher polling with signals and delayed retries.
+
+   Bug Fixes
+     - Restart searches from the current file and keep the main window and side panels stable
+       when opening Find and Replace, displaying long Agent labels, or validating the book.
+     - Check OPF namespaces against the editable source and keep validation repairs undoable.
+       Preserve cover metadata and spine extension attributes during EPUB version conversion.
+     - Refresh the Book Browser safely after F7 repairs and disconnect tab callbacks at shutdown.
+     - Updated Simplified Chinese, Traditional Chinese, and Japanese translations.
+
    Integrated upstream changes queued for Sigil 2.8.7
    Bug Fixes
-     - force Linux builds of lexborcss to be builts only as static (Thank you sharkcz!)
+     - build lexborcss as a static library on Linux (Thank you sharkcz!)
      - greatly speed up Add Cover when working with thousands of files
      - fix css parser bug with comments now getting their own buffer to prevent issues inside selector parsing
      - fix and improve quickparser.py handling of entities (Thank you BeckyEbook!)
@@ -15,7 +44,7 @@ Sigil-Enhanced-2.8.6.E16
      - prevent crash from trying to replace non-image files using DropTarget or AddExisting
      - fix to actually use correct UTC time in the OPF (Thank you rinne1998)
      - speed up for Nav updates when removing files when no Landmarks are impacted (Thank you rinne1998)
-     - fix the MetaData editor handing of meta alternate script properties
+     - fix the MetaData editor handling of meta alternate script properties
            that are missing their required xml:lang (Thank you rinne1998)
      - fix for TOC Window remembering its state across refreshes
      - auto fix xml header and doctype with no warnings if Mend On Open is enabled. (with fixes from BeckyEbook)
@@ -24,6 +53,7 @@ Sigil-Enhanced-2.8.6.E16
      - update to the latest version of the Hunspell es dictionary (version 2.9)
      - allow the user to specify extra languages via an extra_languages.xml file in Sigil Prefs
 
+Sigil-Enhanced-2.8.6.E16
    New Features
      - Added bilingual translation to the native Agent. It edits the current book in batches and
        can scan, organize terminology, translate, review, or format an entire book or a smaller range.
