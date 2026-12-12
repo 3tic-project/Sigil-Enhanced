@@ -13,6 +13,8 @@
 
 #include "Misc/URLSchemeHandler.h"
 
+#include "Misc/SpellCheck.h"
+
 namespace {
 void require(bool ok, const char *message)
 {
@@ -112,6 +114,39 @@ void previewIsolation()
     require(first.previewDocument(current).isEmpty() && second.previewDocument(old) == "other",
             "Clearing preview affected another profile");
 }
+
+void spelling()
+{
+    const QString dir = SpellCheck::dictionaryDirectory();
+    require(QDir().mkpath(dir), "Cannot prepare dictionary");
+    for (const QString &extension : {QString(".aff"), QString(".dic")}) {
+        QFile out(dir + "/zz_ZZ" + extension);
+        require(out.open(QIODevice::WriteOnly), "Cannot write test dictionary");
+        out.write(extension == ".aff" ? "SET UTF-8\n" : "1\nknown\n");
+    }
+    SettingsStore().setDictionary("zz_ZZ");
+    auto &spell = SpellCheck::instance();
+    require(spell.spellPS("known") && !spell.spellPS("typo") && !spell.spell("zz-ZZ: typo"),
+            "Wrong dictionary or language cache");
+    std::promise<void> primed, ignored;
+    auto worker = std::async(std::launch::async, [&] {
+        const bool miss = !spell.spellPS("typo") && !spell.spell("zz-ZZ: typo");
+        primed.set_value();
+        ignored.get_future().wait();
+        return miss && spell.spellPS("typo") && spell.spell("zz-ZZ: typo");
+    });
+    primed.get_future().wait();
+    spell.ignoreWord("typo");
+    ignored.set_value();
+    require(worker.get(), "Stale negative in worker cache");
+    require(spell.spellPS("typo") && spell.spell("zz-ZZ: typo"), "Ignore did not invalidate");
+    spell.clearIgnoredWords();
+    require(!spell.spellPS("typo") && !spell.spell("zz-ZZ: typo"), "Stale ignored word");
+    spell.addWordToDictionary("typo", "zz_ZZ");
+    require(spell.spellPS("typo") && spell.spell("zz-ZZ: typo"), "Added word remained invalid");
+    spell.setDictionary("zz_ZZ", true);
+    require(!spell.spellPS("typo"), "Reload did not discard old dictionary answers");
+}
 }
 
 int main(int argc, char **argv)
@@ -123,6 +158,7 @@ int main(int argc, char **argv)
         settingsScopes(scratch.path());
         lazyText(scratch.path());
         previewIsolation();
+        spelling();
     } catch (const std::exception &error) {
         qCritical("%s", error.what());
         return 1;

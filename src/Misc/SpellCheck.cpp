@@ -36,6 +36,7 @@
 #include <QStringDecoder>
 #include <QDebug>
 
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -50,6 +51,46 @@
 #if !defined(Q_OS_WIN32) && !defined(Q_OS_MAC)
 # include <stdlib.h>
 #endif
+
+namespace {
+// A dictionary change invalidates positive and negative answers in every
+// worker. A hit never touches the stateful Hunspell handles or their mutex.
+std::atomic<quint64> spellingRevision{0};
+
+struct WordCache
+{
+    quint64 revision = 0;
+    QHash<QString, bool> answers;
+};
+
+template<class Lookup>
+bool cachedSpelling(WordCache &cache, QRecursiveMutex &mutex, const QString &key, Lookup lookup)
+{
+    constexpr int maxWordLength = 128;
+    constexpr int maxEntries = 4096;
+    if (key.size() > maxWordLength) {
+        QMutexLocker locker(&mutex);
+        return lookup();
+    }
+    if (cache.revision == spellingRevision.load(std::memory_order_acquire)) {
+        const auto it = cache.answers.constFind(key);
+        if (it != cache.answers.cend()) {
+            return it.value();
+        }
+    }
+
+    QMutexLocker locker(&mutex);
+    const bool result = lookup();
+    // A lazy dictionary load can itself advance the revision.
+    const auto revision = spellingRevision.load(std::memory_order_relaxed);
+    if (cache.revision != revision || cache.answers.size() >= maxEntries) {
+        cache.answers.clear();
+        cache.revision = revision;
+    }
+    cache.answers.insert(key, result);
+    return result;
+}
+}
 
 SpellCheck::SpellCheck()
 {
@@ -93,6 +134,7 @@ SpellCheck::SpellCheck()
 void SpellCheck::UpdateLangCodeToDictMapping()
 {
     QMutexLocker locker(&mutex);
+    ++spellingRevision;
     DBG qDebug() << "In UpdateLangCodeToDictMapping";
     m_langcode2dict.clear();
 
@@ -127,6 +169,7 @@ void SpellCheck::UnloadDictionary(const QString &dname)
 {
     DBG qDebug() << "In UnloadDictionary";
     QMutexLocker locker(&mutex);
+    ++spellingRevision;
     if (m_primary.name == dname) m_primary = HDictionary();
     if (m_secondary.name == dname) m_secondary = HDictionary();
     if (m_opendicts.contains(dname)) {
@@ -185,26 +228,31 @@ QString SpellCheck::currentPrimaryDictionary() const
 
 bool SpellCheck::spell(const QString &word)
 {
-    QMutexLocker locker(&mutex);
-    DBG qDebug() << "In spell";
-    QString dname = m_langcode2dict.value(HTMLSpellCheckML::langOf(word), "");
+    static thread_local WordCache cache;
+    // Bare words depend on the currently selected default language.
+    const QString language = HTMLSpellCheckML::langOf(word);
+    const QString key = word.contains(':') ? word : language + ": " + word;
+    return cachedSpelling(cache, mutex, key, [&]() {
+        DBG qDebug() << "In spell";
+        QString dname = m_langcode2dict.value(language);
 
-    // if no dictionary exists for this language treat it as correct
-    if (dname.isEmpty()) return true;
+        // if no dictionary exists for this language treat it as correct
+        if (dname.isEmpty()) return true;
 
-    // if a dictionary exists but is not open yet, open it first
-    if (!m_opendicts.contains(dname)) {
-        loadDictionary(dname);
-    }
-    if (!m_opendicts.contains(dname)) return true;
-    HDictionary hdic = m_opendicts[dname];
-    Q_ASSERT(hdic.encoder != nullptr);
-    Q_ASSERT(hdic.decoder != nullptr);
-    Q_ASSERT(hdic.handle != nullptr);
-    QByteArray ba = hdic.encoder->encode(Utility::getSpellingSafeText(HTMLSpellCheckML::textOf(word)));
-    bool res = hdic.handle->spell(ba.toStdString());    
-    res = res || isIgnored(HTMLSpellCheckML::textOf(word));
-    return res;
+        // if a dictionary exists but is not open yet, open it first
+        if (!m_opendicts.contains(dname)) {
+            loadDictionary(dname);
+        }
+        if (!m_opendicts.contains(dname)) return true;
+        HDictionary hdic = m_opendicts[dname];
+        Q_ASSERT(hdic.encoder != nullptr);
+        Q_ASSERT(hdic.decoder != nullptr);
+        Q_ASSERT(hdic.handle != nullptr);
+        QByteArray ba = hdic.encoder->encode(Utility::getSpellingSafeText(HTMLSpellCheckML::textOf(word)));
+        bool res = hdic.handle->spell(ba.toStdString());
+        res = res || m_ignoredWords.contains(HTMLSpellCheckML::textOf(word));
+        return res;
+    });
 }
 
 
@@ -213,15 +261,17 @@ bool SpellCheck::spell(const QString &word)
 // spell check word without langcode info in Primary and Secondary Dictionaries
 bool SpellCheck::spellPS(const QString &word)
 {
-    QMutexLocker locker(&mutex);
-    if (!m_primary.handle) return true;
-    if(m_ignoredWords.contains(word)) return true;
-    QByteArray pba = m_primary.encoder->encode(Utility::getSpellingSafeText(word));
-    bool res = m_primary.handle->spell(pba.toStdString());
-    if (res) return true;
-    if (!m_secondary.handle) return false;
-    QByteArray sba = m_secondary.encoder->encode(Utility::getSpellingSafeText(word));
-    return m_secondary.handle->spell(sba.toStdString());
+    static thread_local WordCache cache;
+    return cachedSpelling(cache, mutex, word, [&]() {
+        if (!m_primary.handle) return true;
+        if(m_ignoredWords.contains(word)) return true;
+        QByteArray pba = m_primary.encoder->encode(Utility::getSpellingSafeText(word));
+        bool res = m_primary.handle->spell(pba.toStdString());
+        if (res) return true;
+        if (!m_secondary.handle) return false;
+        QByteArray sba = m_secondary.encoder->encode(Utility::getSpellingSafeText(word));
+        return m_secondary.handle->spell(sba.toStdString());
+    });
 }
 
 
@@ -283,6 +333,7 @@ QStringList SpellCheck::suggestPS(const QString &word)
 void SpellCheck::clearIgnoredWords()
 {
     QMutexLocker locker(&mutex);
+    ++spellingRevision;
     DBG qDebug() << "In clearIgnoredWords";
     m_ignoredWords.clear();
 }
@@ -291,6 +342,7 @@ void SpellCheck::clearIgnoredWords()
 void SpellCheck::ignoreWord(const QString &word)
 {
     QMutexLocker locker(&mutex);
+    ++spellingRevision;
     DBG qDebug() << "In ignoreWord";
     m_ignoredWords.insert(word);
 }
@@ -312,6 +364,7 @@ void SpellCheck::addWordToDictionary(const QString &word, const QString &dname)
         HDictionary hdic = m_opendicts[dname];
         QByteArray ba = hdic.encoder->encode(Utility::getSpellingSafeText(HTMLSpellCheckML::textOf(word)));
         hdic.handle->add(ba.toStdString());
+        ++spellingRevision;
     }
 }
 
@@ -362,6 +415,7 @@ void SpellCheck::loadDictionary(const QString &dname)
 
     // register it as an open dictionary
     m_opendicts[dname] = hdic;
+    ++spellingRevision;
 
     // check for appropriate .dic_delta file and add it
     // check in user prefs hunspell_dictionaries first
@@ -534,6 +588,7 @@ void SpellCheck::dicDeltaWords(const QString &delta_path, QStringList & word_lis
 void SpellCheck::loadDictionaryNames()
 {
     QMutexLocker locker(&mutex);
+    ++spellingRevision;
     DBG qDebug() << "In loadDictionaryNames";
     QStringList dictExts;
     dictExts << ".aff"
