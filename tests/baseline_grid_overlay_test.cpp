@@ -16,6 +16,20 @@ QColor Utility::WebViewBackgroundColor(bool)
 namespace
 {
 
+class TestGridOverlay : public BaselineGridOverlay
+{
+public:
+    using BaselineGridOverlay::BaselineGridOverlay;
+    int paints = 0;
+
+protected:
+    void paintEvent(QPaintEvent *event) override
+    {
+        ++paints;
+        BaselineGridOverlay::paintEvent(event);
+    }
+};
+
 bool expect(bool condition, const char *message)
 {
     if (!condition) {
@@ -31,7 +45,7 @@ int main(int argc, char *argv[])
     QApplication application(argc, argv);
     OverlayHelperWidget helper;
     QWidget preview(&helper);
-    BaselineGridOverlay overlay(&helper);
+    TestGridOverlay overlay(&helper);
     helper.resize(320, 200);
     helper.show();
     QCoreApplication::processEvents();
@@ -68,6 +82,15 @@ int main(int argc, char *argv[])
     overlay.setGridSettings(settings);
     QCoreApplication::processEvents();
     okay &= expect(overlay.isVisible(), "a vertical-only grid must remain visible");
+
+    QCoreApplication::sendPostedEvents(&helper, QEvent::UpdateRequest);
+    overlay.paints = 0;
+    overlay.setScrollPositionCssPx(QPointF(0.0, 100.0));
+    QCoreApplication::sendPostedEvents(&helper, QEvent::UpdateRequest);
+    okay &= expect(overlay.paints == 0, "Vertical scrolling repainted a vertical-only grid");
+    overlay.setScrollPositionCssPx(QPointF(2.0, 100.0));
+    QCoreApplication::sendPostedEvents(&helper, QEvent::UpdateRequest);
+    okay &= expect(overlay.paints > 0, "Horizontal scrolling did not repaint a vertical-only grid");
 
     settings.enabled = false;
     overlay.setGridSettings(settings);

@@ -28,11 +28,12 @@ void BaselineGridOverlay::setGridSettings(const BaselineGridSettings &settings)
 
 void BaselineGridOverlay::setScrollPositionCssPx(const QPointF &scrollCssPx)
 {
-    if (m_scrollCssPx == scrollCssPx) {
-        return;
-    }
+    // Horizontal lines only move with vertical scrolling, and vice versa.
+    // Keep both coordinates current even if an axis is temporarily hidden.
+    const bool moved = (m_settings.horizontalEnabled && m_scrollCssPx.y() != scrollCssPx.y())
+        || (m_settings.verticalEnabled && m_scrollCssPx.x() != scrollCssPx.x());
     m_scrollCssPx = scrollCssPx;
-    update();
+    if (moved && isVisible()) update();
 }
 
 void BaselineGridOverlay::setZoomFactor(qreal zoomFactor)
@@ -95,20 +96,19 @@ void BaselineGridOverlay::paintEvent(QPaintEvent *event)
     QColor major = m_settings.majorColor;
     major.setAlphaF(m_settings.majorOpacity);
 
+    QPen minorPen(minor);
+    QPen majorPen(major);
+    minorPen.setCosmetic(true);
+    majorPen.setCosmetic(true);
+
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing, false);
     for (const BaselineGridLine &line : horizontalLines) {
-        QPen pen(line.major ? major : minor);
-        pen.setWidthF(1.0);
-        pen.setCosmetic(true);
-        painter.setPen(pen);
+        painter.setPen(line.major ? majorPen : minorPen);
         painter.drawLine(QPointF(0.0, line.position), QPointF(width(), line.position));
     }
     for (const BaselineGridLine &line : verticalLines) {
-        QPen pen(line.major ? major : minor);
-        pen.setWidthF(1.0);
-        pen.setCosmetic(true);
-        painter.setPen(pen);
+        painter.setPen(line.major ? majorPen : minorPen);
         painter.drawLine(QPointF(line.position, 0.0), QPointF(line.position, height()));
     }
 }
