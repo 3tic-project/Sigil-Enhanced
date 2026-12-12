@@ -457,6 +457,11 @@ synopsis、prologue、chapter、epilogue、afterword、body 或 unknown。每页
 避免旧 index 静默指向另一项。分页与分段发生在工具边界；workspace 目前仍先构造完整 metadata
 对象和 entries，摘要计算也会序列化完整有效清单，因此本改动不降低 Book 侧枚举或临时内存。
 
+`resource.read_many` 按顺序读取 1–8 份片段，单项可指定 resource_id、offset 和 length（默认 128，最大 2048）。
+返回数组的紧凑 JSON 超过 7400 字节会提示拆批。`resource.patch_batch` 使用一个资源 ID 和同一
+expected_resource_revision 校验 1–32 处替换。每项包含 expected_text、text 和可选的 start_line。
+全部通过且互不重叠时一次暂存，仍须预览、提交。
+
 `resource.read_fragment` 的 offset 默认/最小为 0，limit 默认 2,048、最小 1、最大 8,192 个
 UTF-16 单元，schema 和执行层使用相同边界；绕过 schema 的负 offset、零值或超大 limit 也会
 夹紧。结果返回实际 `limit`，只要后面仍有文本就返回精确 `continuation`；必须继续读取直到

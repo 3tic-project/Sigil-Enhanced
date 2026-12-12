@@ -743,6 +743,10 @@ void add(ToolRegistry *registry,
 
 QString humanReadableImpact(const QString &name, const QJsonObject &arguments)
 {
+    if (name == "resource.patch_batch") {
+        return QStringLiteral("Stage %1 replacements in %2 until transaction.commit.")
+            .arg(arguments.value("items").toArray().size()).arg(arguments.value("resource_id").toString());
+    }
     if (name == QLatin1String("resource.patch_fragment")) {
         const QString expected = arguments.value(QStringLiteral("expected_text")).toString();
         const QString snippet = expected.size() > 40 ? expected.left(40) + QStringLiteral("…") : expected;
@@ -1277,6 +1281,94 @@ void registerBookTools(ToolRegistry *registry, IBookWorkspace *workspace, AgentS
             return fromBook(workspace->readFragment(
                 arguments.value(QStringLiteral("resource_id")).toString(),
                 offset, limit));
+        });
+
+    const QJsonObject stringType{{"type", "string"}};
+    const QJsonObject readItem{{"type", "object"}, {"required", QJsonArray{"resource_id"}},
+        {"additionalProperties", false}, {"properties", QJsonObject{
+            {"resource_id", stringType}, {"offset", QJsonObject{{"type", "integer"}, {"minimum", 0}}},
+            {"length", QJsonObject{{"type", "integer"}, {"minimum", 1}, {"maximum", 2048}}}}}};
+    add(registry, "resource.read_many",
+        "Read 1-8 text fragments in order. UTF-16 length defaults to 128. Reduce lengths or split requests on byte overflow.",
+        ToolRisk::Read, false, false,
+        {{"type", "object"}, {"required", QJsonArray{"items"}}, {"additionalProperties", false},
+         {"properties", QJsonObject{{"items", QJsonObject{{"type", "array"}, {"items", readItem}, {"minItems", 1}, {"maxItems", 8}}}}}},
+        [workspace](const QJsonObject &args) {
+            const auto items = args.value("items").toArray();
+            if (items.isEmpty() || items.size() > 8 || args.size() != 1)
+                return ToolResult::failure("INVALID_ARGUMENT", "Expected 1 to 8 fragments.");
+            QJsonArray rows;
+            for (const auto &value : items) {
+                const auto item = value.toObject();
+                const int offset = item.value("offset").toInt(item.contains("offset") ? -1 : 0);
+                const int length = item.value("length").toInt(item.contains("length") ? -1 : 128);
+                if (offset < 0 || length < 1 || length > 2048 || item.value("resource_id").toString().isEmpty()
+                    || item.size() != 1 + item.contains("offset") + item.contains("length"))
+                    return ToolResult::failure("INVALID_ARGUMENT", "Invalid fragment.", {{"item_index", rows.size()}});
+                const auto fragment = workspace->readFragment(item.value("resource_id").toString(), offset, length);
+                if (!fragment.ok) return ToolResult::failure(fragment.code, fragment.message, {{"item_index", rows.size()}});
+                QJsonObject row;
+                for (const auto key : {"resource_id", "book_path", "offset", "end", "continuation", "resource_revision",
+                                      "book_revision", "start_line", "text"}) row.insert(key, fragment.data.value(key));
+                if (!row.value("text").toString().isValidUtf16())
+                    return ToolResult::failure("INVALID_ARGUMENT", "Range splits a Unicode character.", {{"item_index", rows.size()}});
+                rows.append(row);
+                if (QJsonDocument(rows).toJson(QJsonDocument::Compact).size() > 7400)
+                    return ToolResult::failure("BATCH_TOO_LARGE", "Shorten fragments or request fewer items.");
+            }
+            return ToolResult::success({{"items", rows}});
+        });
+
+    const QJsonObject patchItem{{"type", "object"}, {"required", QJsonArray{"expected_text", "text"}},
+        {"additionalProperties", false}, {"properties", QJsonObject{
+            {"expected_text", stringType}, {"text", stringType},
+            {"start_line", QJsonObject{{"type", "integer"}, {"minimum", 1}}}}}};
+    add(registry, "resource.patch_batch",
+        "Stage 1-32 non-overlapping exact replacements against ONE resource revision and staged text snapshot. "
+        "Use start_line for repeated text. Each string is limited to 8192 UTF-16 units. All or none.",
+        ToolRisk::ReversibleEdit, true, true,
+        {{"type", "object"}, {"required", QJsonArray{"resource_id", "expected_resource_revision", "items"}},
+         {"additionalProperties", false}, {"properties", QJsonObject{
+             {"resource_id", stringType}, {"expected_resource_revision", QJsonObject{{"type", "integer"}, {"minimum", 0}}},
+             {"items", QJsonObject{{"type", "array"}, {"items", patchItem}, {"minItems", 1}, {"maxItems", 32}}}}}},
+        [workspace](const QJsonObject &args) {
+            const auto items = args.value("items").toArray();
+            const auto id = args.value("resource_id").toString();
+            const auto revision = args.value("expected_resource_revision").toInteger(-1);
+            if (args.size() != 3 || id.isEmpty() || revision < 0 || items.isEmpty() || items.size() > 32)
+                return ToolResult::failure("INVALID_ARGUMENT", "Provide one resource, revision and 1-32 patches.");
+            const auto current = workspace->readFragment(id, 0, 1);
+            if (!current.ok) return fromBook(current);
+            if (current.data.value("resource_revision").toInteger(-1) != revision)
+                return ToolResult::failure("RESOURCE_REVISION_CONFLICT", "Re-read this resource before patching.");
+            QString text = workspace->workingText(id);
+            struct Edit { int start, end, index; QString replacement; };
+            QList<Edit> edits;
+            for (const auto &value : items) {
+                const auto item = value.toObject();
+                const auto replacement = item.value("text");
+                const auto expected = item.value("expected_text").toString();
+                const int line = item.value("start_line").toInt(-1);
+                const QJsonObject location{{"item_index", edits.size()}, {"staged", false}};
+                if (item.size() != 2 + item.contains("start_line") || (item.contains("start_line") && line < 1)
+                    || !replacement.isString() || replacement.toString().size() > MAX_PATCH_FRAGMENT_LENGTH
+                    || !replacement.toString().isValidUtf16() || !expected.isValidUtf16())
+                    return ToolResult::failure("INVALID_ARGUMENT", "Invalid replacement or start_line.", location);
+                const auto range = resolvePatchRange(text, -1, -1, expected, line);
+                if (!range.ok) return ToolResult::failure(range.code, range.message, location);
+                edits.append({range.start, range.end, int(edits.size()), replacement.toString()});
+            }
+            std::sort(edits.begin(), edits.end(), [](const Edit &a, const Edit &b) { return a.start > b.start; });
+            int previous = text.size();
+            for (const auto &edit : std::as_const(edits)) {
+                if (edit.end > previous)
+                    return ToolResult::failure("PATCH_OVERLAP", "Patches overlap.", {{"item_index", edit.index}, {"staged", false}});
+                text.replace(edit.start, edit.end - edit.start, edit.replacement);
+                previous = edit.start;
+            }
+            auto result = workspace->replaceText(id, text, revision);
+            if (result.ok) result.data["patched_count"] = edits.size();
+            return fromBook(result);
         });
 
     add(registry, QStringLiteral("style.stylesheets"),

@@ -37,6 +37,24 @@ int main()
         return tool->execute(arguments);
     };
 
+    {
+        const QJsonArray reads{QJsonObject{{"resource_id", "ch2"}}, QJsonObject{{"resource_id", "ch1"}}};
+        const auto fragments = run("resource.read_many", {{"items", reads}}).data.value("items").toArray();
+        Require(fragments.size() == 2 && fragments.first().toObject().value("resource_id") == "ch2", "batch order");
+        const auto original = book.resourceText("ch1");
+        const auto revision = fragments.last().toObject().value("resource_revision");
+        Require(book.beginTransaction("batch").ok, "begin batch");
+        const auto patch = [&](const QJsonArray &items) {
+            return run("resource.patch_batch", {{"resource_id", "ch1"}, {"expected_resource_revision", revision}, {"items", items}});
+        };
+        const QJsonObject a{{"expected_text", "Water boils"}, {"text", "Liquid boils"}};
+        const QJsonObject b{{"expected_text", "100 degrees"}, {"text", "100°C"}};
+        Require(patch({a, a}).code == "PATCH_OVERLAP" && !patch({a, QJsonObject{{"expected_text", "not found"}, {"text", ""}}}).ok
+                && book.workingText("ch1") == original, "failed batch staged partial edits");
+        Require(patch({a,b}).ok && book.workingText("ch1").contains("Liquid boils at 100°C")
+                && book.resourceText("ch1") == original, "patch batch must use a shared staged snapshot");
+        Require(book.rollbackTransaction().ok, "rollback patch batch");
+    }
     const QJsonArray schemas = registry.openaiToolSchemas();
     Require(!schemas.isEmpty(), "openai tool schemas must be published");
     for (const QJsonValue &value : schemas) {

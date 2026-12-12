@@ -31,7 +31,8 @@ QString groupFor(const QString &name)
         || name == "content.fill_section") return "typeset";
     if (prefix == "style" || prefix == "css" || prefix == "font" || prefix == "image") return "layout";
     if (prefix == "content" || prefix == "spine" || prefix == "metadata" || prefix == "checkpoint"
-        || (prefix == "resource" && name != "resource.read_fragment" && name != "resource.patch_fragment"))
+        || (prefix == "resource" && name != "resource.read_fragment" && name != "resource.patch_fragment"
+            && name != "resource.patch_batch" && name != "resource.read_many"))
         return "structure";
     return {};
 }
