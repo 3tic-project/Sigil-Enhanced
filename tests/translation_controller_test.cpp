@@ -180,6 +180,47 @@ int main(int argc, char **argv)
         require(restored.control({{"action", "forget_progress"}}).ok && !snapshot.exists(), "forget snapshot");
     }
     {
+        QTemporaryDir dir;
+        auto original = makeBook(180);
+        auto reopened = makeBook(180);
+        TranslationController initial, restored;
+        const auto singleWorker = [] {
+            auto config = configuration();
+            config.concurrency = 1;
+            config.translationCharacters = 500;
+            return config;
+        };
+        for (auto *task : {&initial, &restored}) {
+            task->setRecoveryDirectory(dir.path());
+            task->setConfigurationProvider(singleWorker);
+        }
+        initial.setWorkspace(&original);
+        initial.setCompletion([](const auto &, const auto &request, const auto &) { return reply(request); });
+        QObject::connect(&initial, &TranslationController::changed, &initial, [&] {
+            if (initial.running() && initial.status().value("translated").toInt() > 0)
+                initial.control({{"action", "stop"}});
+        });
+        const QJsonArray stages{"translate"};
+        require(initial.prepare().ok && initial.run({{"persist", true}, {"stages", stages}}).ok
+            && waitFor([&] { return !initial.running(); }), "interrupt after first committed batch");
+        const int saved = initial.status().value("translated").toInt();
+        require(saved > 0 && saved < 180, "expected partial progress");
+        initial.reset();
+
+        std::atomic_int requested{0};
+        restored.setWorkspace(&reopened);
+        restored.setCompletion([&](const auto &, const auto &request, const auto &) {
+            const auto payload = QJsonDocument::fromJson(request.messages.last().content.toUtf8()).object();
+            requested += payload.value("items").toArray().size();
+            return reply(request);
+        });
+        require(restored.prepare().data.value("resumable_session").toBool()
+            && restored.run({{"resume", true}, {"stages", stages}}).ok
+            && waitFor([&] { return !restored.running(); }), "resume interrupted workflow in a fresh book");
+        require(restored.status().value("translated") == 180 && requested.load() == 180 - saved,
+                "resume should only send unfinished paragraphs to the model");
+    }
+    {
         auto sample = makeBook(12);
         const auto before = sample.resourceText("chapter");
         TranslationController preview;
