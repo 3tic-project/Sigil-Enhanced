@@ -25,6 +25,7 @@
 
 #include <memory>
 #include <QEvent>
+#include <QTimer>
 #include <QtWebEngineWidgets>
 #include <QtWebEngineCore>
 #include <QWebEngineView>
@@ -205,6 +206,8 @@ private:
     QString m_hoverUrl;
 
     LoadingOverlay* m_overlay;
+    QTimer m_overlayDelay;
+    bool m_reloadingChapter = false;
 
     QString m_xhtml_to_load;
     QString m_xhtml_path;

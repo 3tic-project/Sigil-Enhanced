@@ -31,6 +31,7 @@
 #include <QWebEngineView>
 #include <QtWidgets/QDockWidget>
 #include <QStringList>
+#include <QTimer>
 #include <ViewEditors/Viewer.h>
 #include <Dialogs/Inspector.h>
 
@@ -81,7 +82,6 @@ public:
 public slots:
     bool UpdatePage(QString filename, QString text, QList<ElementIndex> location);
     void UpdatePageDone();
-    void DelayedScrollTo();
     void ScrollTo(const QList<ElementIndex> &location, bool force = true);
     void SetZoomFactor(float factor);
     void LinkClicked(const QUrl &url);
@@ -191,6 +191,7 @@ private:
     QAction * m_webviewPrint;
 
     QList<ElementIndex> m_location;
+    QTimer m_zoomSettleTimer;
     
     bool m_updatingPage;
     bool m_usingMathML;

@@ -18,6 +18,7 @@
 #include "ResourceObjects/HTMLResource.h"
 #include "Tabs/FlowTab.h"
 #include "ViewEditors/CodeViewEditor.h"
+#include "ViewEditors/Overlay.h"
 #include "ViewEditors/ViewPreview.h"
 
 namespace {
@@ -148,6 +149,25 @@ void run(const QString &fixture)
     require(!reentered && loads == 0, "Cache refresh ran a nested event loop");
     require(waitFor(*view, centered) && reentered && loads == 1,
             "Cache refresh lost the caret or published an intermediate blank document");
+
+    auto *overlay = view->findChild<LoadingOverlay *>();
+    require(overlay, "Missing loading overlay");
+    bool started = false;
+    bool coveredOnStart = false;
+    QObject::connect(view->page(), &QWebEnginePage::loadStarted, &observer, [&]() {
+        started = true;
+        coveredOnStart = overlay->isVisible();
+    });
+    view->SetCurrentZoomFactor(1.25f);
+    const QString edited = QString(source).replace("Destination", "Updated");
+    require(preview->UpdatePage(chapter->GetFullPath(), edited, editor->GetCaretLocation()),
+            "Same-chapter refresh was rejected");
+    require(waitFor(*view, centered + " && document.getElementById('target').textContent === 'Updated'"),
+            "A zoom change lost the updated chapter or its caret");
+    require(started && !coveredOnStart && loads == 2 && qAbs(view->zoomFactor() - 1.25) < 0.01,
+            "Same-chapter reload covered the old frame immediately or failed to zoom");
+    settle(150);
+    require(!overlay->isVisible(), "Delayed overlay appeared after the load finished");
 }
 
 } // namespace

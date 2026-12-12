@@ -121,6 +121,8 @@ ViewPreview::ViewPreview(QWidget *parent, bool setbackground)
     QWebEngineProfile* profile = WebProfileMgr::instance().GetPreviewProfile(this);
     m_ViewWebPage = new WebEngPage(profile, this, setbackground);
     setPage(m_ViewWebPage);
+    m_overlayDelay.setSingleShot(true);
+    connect(&m_overlayDelay, &QTimer::timeout, this, &ViewPreview::ShowOverlay);
     
     setContextMenuPolicy(Qt::CustomContextMenu);
     // Set the Zoom factor but be sure no signals are set because of this.
@@ -239,7 +241,13 @@ void ViewPreview::LoadingStarted()
     DBG qDebug() << "Loading a page started";
     m_isLoadFinished = false;
     m_LoadOkay = false;
-    ShowOverlay();
+    // Keep the existing frame visible during a quick edit to the same
+    // chapter. Cover a different document or a slow reload as before.
+    if (m_CustomSetDocumentInProgress && m_reloadingChapter) {
+        m_overlayDelay.start(100);
+    } else {
+        ShowOverlay();
+    }
 }
 
 
@@ -296,6 +304,7 @@ void ViewPreview::UpdateFinishedState(bool okay)
 
 void ViewPreview::HideOverlay()
 {
+    m_overlayDelay.stop();
     m_overlay->hide();
 }
 
@@ -470,6 +479,7 @@ void ViewPreview::CustomSetDocument(const QString &path, const QString &html, bo
     if (html.isEmpty()) {
         return;
     }
+    m_reloadingChapter = !clear_the_cache && m_isLoadFinished && m_LoadOkay && path == m_xhtml_path;
     m_CustomSetDocumentInProgress = true;
     m_isLoadFinished = false;
     m_xhtml_to_load = html;

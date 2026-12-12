@@ -392,10 +392,6 @@ void PreviewWindow::CycleCustomCSS()
     ReloadPreview();
 }
 
-// Note every call to Update Page needs to be followed by a call
-// to Zoom() as it is not properly zooming after loading
-// But Zoom() is not done synchronously so after zooming
-// you must delay before trying to update Preview to a specific location
 bool PreviewWindow::UpdatePage(QString filename_url, QString text, QList<ElementIndex> location)
 {
     DBG qDebug() << "Entered PV UpdatePage with filename: " << filename_url;
@@ -410,12 +406,13 @@ bool PreviewWindow::UpdatePage(QString filename_url, QString text, QList<Element
         return false;
     }
 
+    m_zoomSettleTimer.stop();
     m_updatingPage = true;
     SetCaretLocation(location);
     m_progress->setRange(0,100);
     m_progress->setValue(0);
 
-    QRegularExpression mathused("<\\s*math [^>]*>");
+    static const QRegularExpression mathused("<\\s*math [^>]*>");
     QRegularExpressionMatch mo = mathused.match(text);
     m_usingMathML = mo.hasMatch();
 
@@ -483,18 +480,8 @@ void PreviewWindow::UpdatePageDone()
     UpdateWindowTitle();
     m_progress->setValue(100);
     m_progress->reset();
-    // keep this hear in case things get out of sync
-    m_Preview->HideOverlay();
-    // need to delay long enough for Zoom changes to be reflected in View widget
-    // before trying to center it on a location.
-    QTimer::singleShot(30, this, SLOT(DelayedScrollTo()));
     m_updatingPage = false;
-}
-
-void PreviewWindow::DelayedScrollTo()
-{
-    m_Preview->StoreCaretLocationUpdate(m_location);
-    m_Preview->ExecuteCaretUpdate();
+    if (!m_zoomSettleTimer.isActive()) ScrollTo(m_location);
 }
 
 void PreviewWindow::ScrollTo(const QList<ElementIndex> &location, bool force)
@@ -505,8 +492,9 @@ void PreviewWindow::ScrollTo(const QList<ElementIndex> &location, bool force)
     }
     // Explicit clicks and navigation must still recenter a manually scrolled view.
     if (!force && location == m_location) return;
-    SetCaretLocation(location);
+    if (location != m_location) SetCaretLocation(location);
     if (!m_updatingPage) {
+        m_zoomSettleTimer.stop();
         m_Preview->StoreCaretLocationUpdate(m_location);
         m_Preview->ExecuteCaretUpdate();
     }
@@ -537,9 +525,9 @@ void PreviewWindow::UpdateWindowTitle()
 // (when QDockWidget is tabified)
 void PreviewWindow::setTitleText(const QString &text)
 {
+    if (m_titleText == text) return;
     m_titleText = text;
-    // qDebug() << "In setTitleText: " << text;
-    repaint();
+    update();
 }
 
 const QString PreviewWindow::titleText() const
@@ -1079,6 +1067,15 @@ void PreviewWindow::ConnectSignalsToSlots()
 {
     connect(m_Preview,   SIGNAL(ZoomFactorChanged(float)),  this, SIGNAL(ZoomFactorChanged(float)));
     connect(m_Preview,   SIGNAL(LinkClicked(const QUrl &)), this, SLOT(LinkClicked(const QUrl &)));
+    // Only a zoom change during navigation needs time for Chromium to
+    // relayout. A subsequent page or explicit scroll cancels the old timer.
+    m_zoomSettleTimer.setSingleShot(true);
+    connect(m_Preview->page(), &QWebEnginePage::zoomFactorChanged, this, [this]() {
+        if (m_updatingPage) m_zoomSettleTimer.start(30);
+    });
+    connect(&m_zoomSettleTimer, &QTimer::timeout, this, [this]() {
+        if (!m_updatingPage) ScrollTo(m_location);
+    });
     connect(m_Preview,   SIGNAL(DocumentLoaded()),          this, SLOT(UpdatePageDone()));
     connect(m_Preview,   SIGNAL(ViewProgress(int)),         this, SLOT(setProgress(int)));
     connect(m_inspectAction,  SIGNAL(triggered()),          this, SLOT(InspectPreviewPage()));
