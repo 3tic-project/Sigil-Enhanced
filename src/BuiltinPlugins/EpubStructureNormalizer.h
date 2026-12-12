@@ -18,6 +18,7 @@
 #include <QList>
 
 #include "Misc/ValidationResult.h"
+#include "BuiltinPlugins/BookTask.h"
 
 class Book;
 
@@ -37,9 +38,10 @@ public:
         QList<ValidationResult> validationResults;
         bool bookBrowserRefreshRequired = false;
         bool modified = false;
+        bool cancelled = false;
     };
 
-    explicit EpubStructureNormalizer(Book* book);
+    explicit EpubStructureNormalizer(Book* book, BookTask::Dispatcher dispatch = {});
 
     Result normalize();
     Result normalize(const Options& options);
@@ -60,9 +62,15 @@ private:
                    int line,
                    int charoffset,
                    const QString& message) const;
-    Result validateResourceDiagnostics(const Options& options) const;
+    struct Plan;
+    Result execute(const Options &options, bool diagnostics);
+    Result planManifest(Plan &plan, const Options &options, const BookTask::Progress &progress) const;
+    Result planLinks(Plan &plan, const BookTask::Progress &progress);
+    Result applyLinks(const Plan &plan);
+    Result validateResourceDiagnostics(const Plan &plan, const BookTask::Progress &progress) const;
 
     Book* m_Book;
+    BookTask::Dispatcher m_dispatch;
 };
 
 }

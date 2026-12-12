@@ -9,6 +9,7 @@
 #include "BookManipulation/XhtmlDoc.h"
 #include "BuiltinPlugins/EpubStructureNormalizer.h"
 #include "MainUI/BookBrowser.h"
+#include "MainUI/BookTaskProgress.h"
 #include "Misc/Utility.h"
 #include "ResourceObjects/Resource.h"
 
@@ -85,7 +86,12 @@ void ValidationResultsView::SetBookBrowser(BookBrowser* bookbrowser)
 //----------------------------------------------------modified: correctOPF-------------------------------------------------
 QList<ValidationResult> ValidationResultsView::correctOPF()
 {
-    BuiltinPlugins::EpubStructureNormalizer normalizer(m_Book.data());
+    const auto book = m_Book;
+    const auto dispatch = BookTaskProgress::forWindow(this, tr("Checking the OPF manifest"));
+    BuiltinPlugins::EpubStructureNormalizer normalizer(book.data(),
+        [&](const BuiltinPlugins::BookTask::Work &work) {
+            return book == m_Book && dispatch(work) && book == m_Book;
+        });
     BuiltinPlugins::EpubStructureNormalizer::Result result = normalizer.normalizeOpfManifest();
 
     if (result.bookBrowserRefreshRequired && m_BookBrowser) {

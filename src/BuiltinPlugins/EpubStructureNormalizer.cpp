@@ -1652,11 +1652,10 @@ static bool expectedFontSignatureMatches(const QString& extension, const QByteAr
 }
 
 static void validateFontDiagnostics(EpubStructureNormalizer::Result& result,
-                                    Resource* resource,
+                                    const QString &bookpath,
                                     const QFileInfo& file_info,
                                     const QByteArray& header)
 {
-    const QString bookpath = resource->GetRelativePath();
     const QString extension = file_info.suffix().toLower();
     if (!hasFontSignature(header)) {
         addLocatedResult(result, ValidationResult::ResType_Warn, bookpath, SourceLocation(),
@@ -1670,11 +1669,10 @@ static void validateFontDiagnostics(EpubStructureNormalizer::Result& result,
 }
 
 static void validateAudioDiagnostics(EpubStructureNormalizer::Result& result,
-                                     Resource* resource,
+                                     const QString &bookpath,
                                      const QFileInfo& file_info,
                                      const QByteArray& header)
 {
-    const QString bookpath = resource->GetRelativePath();
     const QString extension = file_info.suffix().toLower();
     bool valid = true;
 
@@ -1695,11 +1693,10 @@ static void validateAudioDiagnostics(EpubStructureNormalizer::Result& result,
 }
 
 static void validateVideoDiagnostics(EpubStructureNormalizer::Result& result,
-                                     Resource* resource,
+                                     const QString &bookpath,
                                      const QFileInfo& file_info,
                                      const QByteArray& header)
 {
-    const QString bookpath = resource->GetRelativePath();
     const QString extension = file_info.suffix().toLower();
     bool valid = true;
 
@@ -1720,20 +1717,19 @@ static void validateVideoDiagnostics(EpubStructureNormalizer::Result& result,
 }
 
 static void validatePdfDiagnostics(EpubStructureNormalizer::Result& result,
-                                   Resource* resource,
+                                   const QString &bookpath,
                                    const QByteArray& header)
 {
     if (!header.startsWith("%PDF-")) {
-        addLocatedResult(result, ValidationResult::ResType_Warn, resource->GetRelativePath(), SourceLocation(),
+        addLocatedResult(result, ValidationResult::ResType_Warn, bookpath, SourceLocation(),
                          QStringLiteral("PDF检查：文件头不是 %PDF-，文件内容可能与扩展名或 media-type 不一致。"));
     }
 }
 
 static void validateCssDiagnostics(EpubStructureNormalizer::Result& result,
-                                   Resource* resource,
+                                   const QString &bookpath,
                                    const QString& source)
 {
-    const QString bookpath = resource->GetRelativePath();
     QRegularExpression charset_re(QStringLiteral("@charset\\s+([\"'])(.*?)\\1\\s*;"),
                                   QRegularExpression::CaseInsensitiveOption);
     QRegularExpressionMatchIterator charset_it = charset_re.globalMatch(source);
@@ -2190,28 +2186,55 @@ static void validateXmlWellFormed(EpubStructureNormalizer::Result& result,
                      QStringLiteral("XML检查：解析错误：%1").arg(reader.errorString()));
 }
 
-static void validateXmlTextResource(EpubStructureNormalizer::Result& result,
-                                    Resource* resource)
+struct StructureInput
 {
-    TextResource* text_resource = qobject_cast<TextResource*>(resource);
-    if (!text_resource) {
-        return;
+    QString id;
+    QString bookpath;
+    QString filepath;
+    Resource::ResourceType type;
+    QString mediaType;
+    QString version;
+    QString source;
+
+    bool operator==(const StructureInput &other) const
+    {
+        return id == other.id && bookpath == other.bookpath && type == other.type
+            && mediaType == other.mediaType && version == other.version && source == other.source;
     }
+};
 
-    const QString source = text_resource->GetText();
-    const QString bookpath = resource->GetRelativePath();
-
-    validateXmlDeclaration(result, bookpath, source);
-    validateExternalEntities(result, bookpath, source);
-    validateDoctype(result, bookpath, source, resource->Type(), resource->GetEpubVersion());
-    validateXmlWellFormed(result, bookpath, source);
+QList<StructureInput> captureInputs(FolderKeeper *keeper, bool readText)
+{
+    QList<StructureInput> inputs;
+    for (auto *resource : keeper->GetResourceList()) {
+        if (!resource) continue;
+        auto *text = qobject_cast<TextResource *>(resource);
+        inputs.append({resource->GetIdentifier(), resource->GetRelativePath(), resource->GetFullPath(),
+                       resource->Type(), resource->GetMediaType(), resource->GetEpubVersion(),
+                       readText && text ? text->GetText() : QString()});
+    }
+    return inputs;
 }
 
 }
 
-EpubStructureNormalizer::EpubStructureNormalizer(Book* book)
-    :
-    m_Book(book)
+struct EpubStructureNormalizer::Plan
+{
+    QString root;
+    QString opfPath;
+    QString currentOpfPath;
+    QString opfFolder;
+    QString source;
+    QString editableSource;
+    bool preserveSource = false;
+    QList<StructureInput> resources;
+    QList<StructureInput> additions;
+    QString updatedOpf;
+    LinkScanContext links;
+};
+
+EpubStructureNormalizer::EpubStructureNormalizer(Book* book, BookTask::Dispatcher dispatch)
+    : m_Book(book), m_dispatch(std::move(dispatch))
 {
 }
 
@@ -2222,18 +2245,62 @@ EpubStructureNormalizer::Result EpubStructureNormalizer::normalize()
 
 EpubStructureNormalizer::Result EpubStructureNormalizer::normalize(const Options& options)
 {
+    return execute(options, true);
+}
+
+EpubStructureNormalizer::Result EpubStructureNormalizer::execute(const Options &options, bool diagnostics)
+{
+    if (!m_Book || !m_Book->GetFolderKeeper()) return {};
+    auto *keeper = m_Book->GetFolderKeeper();
+    auto *opf = m_Book->GetOPF();
+    Plan plan;
+    plan.root = keeper->GetFullPathToMainFolder();
+    if (opf) {
+        if (!opf->IsLoaded()) opf->InitialLoad();
+        plan.opfPath = opf->GetRelativePath();
+        plan.currentOpfPath = opf->GetCurrentBookRelPath();
+        plan.opfFolder = opf->GetFolder();
+        plan.source = opf->GetSourceText();
+        plan.editableSource = opf->GetText();
+        plan.preserveSource = SettingsStore().preserveOPFSource();
+    }
+    const bool readText = diagnostics || options.repairLinkCase;
+    const auto original = captureInputs(keeper, readText);
+    plan.resources = original;
     Result result;
+    const bool completed = BookTask::run(m_dispatch, [&](const BookTask::Progress &progress) {
+        if (options.repairOpfManifest && !plan.opfPath.isEmpty()) {
+            appendResult(result, planManifest(plan, options, progress));
+            plan.resources.append(plan.additions);
+        }
+        if (options.repairLinkCase) appendResult(result, planLinks(plan, progress));
+        if (diagnostics) appendResult(result, validateResourceDiagnostics(plan, progress));
+    });
 
-    if (options.repairOpfManifest) {
-        appendResult(result, normalizeOpfManifest(options));
+    // Revalidate before *any* side effects, including container repairs and
+    // additions to FolderKeeper. A cancelled plan never changes the book.
+    if (!completed || m_Book->GetOPF() != opf || captureInputs(keeper, readText) != original
+        || (opf && (opf->GetSourceText() != plan.source || opf->GetText() != plan.editableSource))) {
+        result = {};
+        result.cancelled = true;
+        addResult(result, ValidationResult::ResType_Warn, QString(),
+                  QStringLiteral("规范化已取消或书籍已更改，未写回任何文件。"));
+        return result;
     }
-
-    if (options.repairLinkCase) {
-        appendResult(result, normalizeLinkCase(options));
+    if (!options.dryRun) {
+        for (const auto &addition : std::as_const(plan.additions)) {
+            auto *created = keeper->AddContentFileToFolder(addition.filepath, false, addition.mediaType, addition.bookpath);
+            if (auto *html = qobject_cast<HTMLResource *>(created)) html->SetText(addition.source);
+        }
+        if (opf && !plan.updatedOpf.isNull() && plan.updatedOpf != plan.source) {
+            QWriteLocker locker(&opf->GetLock());
+            opf->SetTextAsUndoableEdit(plan.updatedOpf);
+        }
+        if (!plan.links.updates.isEmpty() || !plan.links.textReplacementsByBookPath.isEmpty()) {
+            appendResult(result, applyLinks(plan));
+        }
     }
-
-    appendResult(result, validateResourceDiagnostics(options));
-
+    if (diagnostics && opf) validateContainerXml(result, plan.root, plan.opfPath, options.dryRun);
     return result;
 }
 
@@ -2267,52 +2334,44 @@ void EpubStructureNormalizer::addResult(Result& result,
     result.validationResults << ValidationResult(type, bookpath, line, charoffset, message);
 }
 
-EpubStructureNormalizer::Result EpubStructureNormalizer::validateResourceDiagnostics(const Options& options) const
+EpubStructureNormalizer::Result EpubStructureNormalizer::validateResourceDiagnostics(
+    const Plan &plan, const BookTask::Progress &progress) const
 {
     Result result;
+    if (!progress(0, plan.resources.size())) return {};
+    validateMimetypeFile(result, plan.root);
+    validateOcfPathDiagnostics(result, plan.root);
 
-    if (!m_Book) {
-        return result;
-    }
-
-    const QString root_folder = m_Book->GetFolderKeeper()->GetFullPathToMainFolder();
-    if (m_Book->GetOPF()) {
-        validateContainerXml(result, root_folder, m_Book->GetOPF()->GetRelativePath(), options.dryRun);
-    }
-    validateMimetypeFile(result, root_folder);
-    validateOcfPathDiagnostics(result, root_folder);
-
-    const QList<Resource*> resources = m_Book->GetFolderKeeper()->GetResourceList();
-    foreach(Resource* resource, resources) {
-        if (!resource) {
-            continue;
-        }
-
-        switch (resource->Type()) {
+    int index = 0;
+    for (const auto &input : plan.resources) {
+        if (!progress(index++, plan.resources.size())) return {};
+        const auto &bookpath = input.bookpath;
+        const auto &source = input.type == Resource::OPFResourceType && !plan.updatedOpf.isNull()
+            ? plan.updatedOpf : input.source;
+        switch (input.type) {
         case Resource::HTMLResourceType:
         case Resource::SVGResourceType:
         case Resource::XMLResourceType:
         case Resource::OPFResourceType:
         case Resource::NCXResourceType:
-            validateXmlTextResource(result, resource);
+            validateXmlDeclaration(result, bookpath, source);
+            validateExternalEntities(result, bookpath, source);
+            validateDoctype(result, bookpath, source, input.type, input.version);
+            validateXmlWellFormed(result, bookpath, source);
+            break;
+        case Resource::CSSResourceType:
+            validateCssDiagnostics(result, bookpath, source);
             break;
         default:
             break;
         }
 
-        if (resource->Type() == Resource::CSSResourceType) {
-            if (CSSResource* css_resource = qobject_cast<CSSResource*>(resource)) {
-                validateCssDiagnostics(result, resource, css_resource->GetText());
-            }
-        }
-
-        const QString bookpath = resource->GetRelativePath();
-        const QFileInfo file_info(resource->GetFullPath());
-        if (resource->Type() == Resource::ImageResourceType ||
-            resource->Type() == Resource::FontResourceType ||
-            resource->Type() == Resource::AudioResourceType ||
-            resource->Type() == Resource::VideoResourceType ||
-            resource->Type() == Resource::PdfResourceType) {
+        const QFileInfo file_info(input.filepath);
+        if (input.type == Resource::ImageResourceType ||
+            input.type == Resource::FontResourceType ||
+            input.type == Resource::AudioResourceType ||
+            input.type == Resource::VideoResourceType ||
+            input.type == Resource::PdfResourceType) {
             if (!file_info.exists() || !file_info.isFile()) {
                 addResult(result, ValidationResult::ResType_Warn, bookpath,
                           QStringLiteral("资源检查：文件在临时书目录中不存在，建议检查 Manifest 与 Book Browser。"));
@@ -2326,14 +2385,14 @@ EpubStructureNormalizer::Result EpubStructureNormalizer::validateResourceDiagnos
             }
         }
 
-        if (resource->Type() == Resource::ImageResourceType) {
+        if (input.type == Resource::ImageResourceType) {
             if (file_info.size() >= 4 * 1024 * 1024) {
                 addResult(result, ValidationResult::ResType_Warn, bookpath,
                           QStringLiteral("图片检查：图片文件大小为【%1】，超过 EPUBCheck 常见 4 MB 建议值。")
                               .arg(formatFileSize(file_info.size())));
             }
 
-            QImageReader reader(resource->GetFullPath());
+            QImageReader reader(input.filepath);
             const QSize image_size = reader.size();
             if (!reader.canRead() || !image_size.isValid()) {
                 addResult(result, ValidationResult::ResType_Warn, bookpath,
@@ -2345,8 +2404,8 @@ EpubStructureNormalizer::Result EpubStructureNormalizer::validateResourceDiagnos
             }
 
             const QString extension = file_info.suffix().toLower();
-            const QString media_type = resource->GetMediaType();
-            const QByteArray header = readFileHeader(resource->GetFullPath(), 8);
+            const QString media_type = input.mediaType;
+            const QByteArray header = readFileHeader(input.filepath, 8);
             if (isJpegResource(extension, media_type) &&
                 !header.startsWith(QByteArray::fromHex("FFD8"))) {
                 addResult(result, ValidationResult::ResType_Warn, bookpath,
@@ -2363,19 +2422,19 @@ EpubStructureNormalizer::Result EpubStructureNormalizer::validateResourceDiagnos
             continue;
         }
 
-        const QByteArray header = readFileHeader(resource->GetFullPath(), 16);
-        switch (resource->Type()) {
+        const QByteArray header = readFileHeader(input.filepath, 16);
+        switch (input.type) {
         case Resource::FontResourceType:
-            validateFontDiagnostics(result, resource, file_info, header);
+            validateFontDiagnostics(result, bookpath, file_info, header);
             break;
         case Resource::AudioResourceType:
-            validateAudioDiagnostics(result, resource, file_info, header);
+            validateAudioDiagnostics(result, bookpath, file_info, header);
             break;
         case Resource::VideoResourceType:
-            validateVideoDiagnostics(result, resource, file_info, header);
+            validateVideoDiagnostics(result, bookpath, file_info, header);
             break;
         case Resource::PdfResourceType:
-            validatePdfDiagnostics(result, resource, header);
+            validatePdfDiagnostics(result, bookpath, header);
             break;
         default:
             break;
@@ -2394,102 +2453,60 @@ EpubStructureNormalizer::Result EpubStructureNormalizer::normalizeLinkCase(const
 {
     Result result;
 
-    if (!m_Book || !options.repairLinkCase) {
-        return result;
-    }
+    if (!options.repairLinkCase) return result;
+    Options linksOnly = options;
+    linksOnly.repairOpfManifest = false;
+    return execute(linksOnly, false);
+}
 
-    LinkScanContext context;
-    const QList<Resource*> resources = m_Book->GetFolderKeeper()->GetResourceList();
-    foreach(Resource* resource, resources) {
-        if (!resource) {
-            continue;
-        }
-        const QString bookpath = resource->GetRelativePath();
+EpubStructureNormalizer::Result EpubStructureNormalizer::planLinks(
+    Plan &plan, const BookTask::Progress &progress)
+{
+    Result result;
+    auto &context = plan.links;
+    const auto &inputs = std::as_const(plan.resources);
+    int index = 0;
+    for (const auto &input : inputs) {
+        if (!progress(index++, inputs.size() * 2)) return {};
+        const auto &bookpath = input.bookpath;
         context.index.exactBookPaths.insert(bookpath);
         context.index.lowerToBookPaths[bookpath.toLower()].append(bookpath);
-        context.mediaTypesByBookPath[bookpath] = resource->GetMediaType();
-
-        QString id_source;
-        bool scan_ids = true;
-        switch (resource->Type()) {
-        case Resource::HTMLResourceType:
-            if (HTMLResource* html_resource = qobject_cast<HTMLResource*>(resource)) {
-                id_source = html_resource->GetText();
-            }
-            break;
-        case Resource::SVGResourceType:
-            if (SVGResource* svg_resource = qobject_cast<SVGResource*>(resource)) {
-                id_source = svg_resource->GetText();
-            }
-            break;
-        case Resource::XMLResourceType:
-        case Resource::NCXResourceType:
-            if (XMLResource* xml_resource = qobject_cast<XMLResource*>(resource)) {
-                id_source = xml_resource->GetText();
-            }
-            break;
-        default:
-            scan_ids = false;
-            break;
-        }
-
-        if (scan_ids) {
-            const IdScanResult id_scan = scanIds(id_source);
+        context.mediaTypesByBookPath[bookpath] = input.mediaType;
+        if (input.type == Resource::HTMLResourceType || input.type == Resource::SVGResourceType
+            || input.type == Resource::XMLResourceType || input.type == Resource::NCXResourceType) {
+            const auto id_scan = scanIds(input.source);
             context.idsByBookPath[bookpath] = id_scan.ids;
-            for (const QPair<QString, SourceLocation>& duplicate : id_scan.duplicateIds) {
+            for (const auto &duplicate : id_scan.duplicateIds) {
                 addUniqueResult(result, context, ValidationResult::ResType_Warn, bookpath, duplicate.second,
                                 QStringLiteral("EPUBCheck：资源内存在重复 id【%1】，fragment 链接可能无法唯一定位。")
                                     .arg(duplicate.first));
             }
         }
     }
-
-    foreach(Resource* resource, resources) {
-        if (!resource) {
-            continue;
-        }
-
-        const QString bookpath = resource->GetRelativePath();
-        if (resource->Type() == Resource::HTMLResourceType) {
-            HTMLResource* html_resource = qobject_cast<HTMLResource*>(resource);
-            if (!html_resource) {
-                continue;
-            }
-            const QString source = html_resource->GetText();
+    for (const auto &input : inputs) {
+        if (!progress(index++, inputs.size() * 2)) return {};
+        const auto &bookpath = input.bookpath;
+        const auto &source = input.source;
+        if (input.type == Resource::HTMLResourceType) {
             scanElementAttributes(this, result, context, bookpath, source, LinkCaseAction::UniversalUpdate);
             scanStyleAttributes(this, result, context, bookpath, source);
-        } else if (resource->Type() == Resource::SVGResourceType) {
-            SVGResource* svg_resource = qobject_cast<SVGResource*>(resource);
-            if (!svg_resource) {
-                continue;
-            }
-            scanElementAttributes(this, result, context, bookpath, svg_resource->GetText(), LinkCaseAction::TextReplacement);
-        } else if (resource->Type() == Resource::CSSResourceType) {
-            CSSResource* css_resource = qobject_cast<CSSResource*>(resource);
-            if (!css_resource) {
-                continue;
-            }
-            const QString source = css_resource->GetText();
+        } else if (input.type == Resource::SVGResourceType) {
+            scanElementAttributes(this, result, context, bookpath, source, LinkCaseAction::TextReplacement);
+        } else if (input.type == Resource::CSSResourceType) {
             scanCssUrls(this, result, context, bookpath, source, source, 0, false);
-        } else if (resource->Type() == Resource::NCXResourceType) {
-            NCXResource* ncx_resource = qobject_cast<NCXResource*>(resource);
-            if (!ncx_resource) {
-                continue;
-            }
-            scanNcxContentSources(this, result, context, bookpath, ncx_resource->GetText());
+        } else if (input.type == Resource::NCXResourceType) {
+            scanNcxContentSources(this, result, context, bookpath, source);
         }
     }
+    result.modified = !context.updates.isEmpty() || !context.textReplacementsByBookPath.isEmpty();
+    return result;
+}
 
-    if (context.updates.isEmpty() && context.textReplacementsByBookPath.isEmpty()) {
-        return result;
-    }
-
-    result.modified = true;
-
-    if (options.dryRun) {
-        return result;
-    }
-
+EpubStructureNormalizer::Result EpubStructureNormalizer::applyLinks(const Plan &plan)
+{
+    Result result;
+    const auto &context = plan.links;
+    const auto resources = m_Book->GetFolderKeeper()->GetResourceList();
     foreach(Resource* resource, resources) {
         if (!resource || resource->Type() != Resource::SVGResourceType) {
             continue;
@@ -2552,30 +2569,26 @@ EpubStructureNormalizer::Result EpubStructureNormalizer::normalizeLinkCase(const
 
 EpubStructureNormalizer::Result EpubStructureNormalizer::normalizeOpfManifest(const Options& options)
 {
+    Options manifestOnly = options;
+    manifestOnly.repairLinkCase = false;
+    manifestOnly.repairOpfManifest = true;
+    return execute(manifestOnly, false);
+}
+
+EpubStructureNormalizer::Result EpubStructureNormalizer::planManifest(
+    Plan &plan, const Options &options, const BookTask::Progress &progress) const
+{
     Result result;
-
-    if (!m_Book || !m_Book->GetOPF()) {
-        return result;
-    }
-
-    OPFResource* opf = m_Book->GetOPF();
-    if (!opf->IsLoaded()) {
-        opf->InitialLoad();
-    }
-    QString opfpath = opf->GetCurrentBookRelPath();
-    if (opfpath.isEmpty()) {
-        opfpath = opf->GetRelativePath();
-    }
-
-    const QString opf_source = opf->GetSourceText();
+    const auto &opfpath = plan.currentOpfPath.isEmpty() ? plan.opfPath : plan.currentOpfPath;
+    const auto &opf_source = plan.source;
     if (opf_source.trimmed().isEmpty()) {
         addResult(result, ValidationResult::ResType_Error, opfpath,
                   QStringLiteral("OPF规范：内容为空，无法修复。"));
         return result;
     }
-    const OpfSourceIndex opf_index = buildOpfSourceIndex(opf->GetText());
+    const OpfSourceIndex opf_index = buildOpfSourceIndex(plan.editableSource);
 
-    const bool preserve_source = SettingsStore().preserveOPFSource();
+    const bool preserve_source = plan.preserveSource;
     OPFParser p;
     try {
         p.parse(preserve_source ? OPFSourcePatch::ModelXml(opf_source) : opf_source);
@@ -2618,11 +2631,16 @@ EpubStructureNormalizer::Result EpubStructureNormalizer::normalizeOpfManifest(co
 
     validateOpfMetadataDiagnostics(result, opfpath, opf_index, p.m_metadata);
 
-    QString tempfolder = m_Book->GetFolderKeeper()->GetFullPathToMainFolder();
+    QString tempfolder = plan.root;
     QStringList filepath_list = Utility::walkDirs(tempfolder);
+    QSet<QString> known;
+    for (const auto &item : std::as_const(plan.resources)) known.insert(item.bookpath);
+    int visited = 0;
+    const int total = filepath_list.size() * 2 + p.m_manifest.size();
     QHash<QString, QString> lower_bkpath_to_original_bkpath;
 
     foreach(QString filepath, filepath_list) {
+        if (!progress(visited++, total)) return {};
         QString bkpath = filepath.mid(tempfolder.size() + 1);
         lower_bkpath_to_original_bkpath[bkpath.toLower()] = bkpath;
     }
@@ -2647,7 +2665,7 @@ EpubStructureNormalizer::Result EpubStructureNormalizer::normalizeOpfManifest(co
     QHash<QString, QString> manifest_key_to_id;
     QHash<QString, QString> id_to_manifest_key;
     foreach(ManifestEntry me, p.m_manifest) {
-        ManifestHrefInfo href_info = manifestHrefInfo(me.m_href, opf->GetFolder());
+        ManifestHrefInfo href_info = manifestHrefInfo(me.m_href, plan.opfFolder);
         QString manifest_key = href_info.key;
 
         if (manifest_key_to_id.contains(manifest_key)) {
@@ -2669,8 +2687,9 @@ EpubStructureNormalizer::Result EpubStructureNormalizer::normalizeOpfManifest(co
 
     QList<ManifestEntry> new_manifest;
     for (int i = 0; i < p.m_manifest.count(); i++) {
+        if (!progress(visited++, total)) return {};
         ManifestEntry me = p.m_manifest.at(i);
-        ManifestHrefInfo href_info = manifestHrefInfo(me.m_href, opf->GetFolder());
+        ManifestHrefInfo href_info = manifestHrefInfo(me.m_href, plan.opfFolder);
         QString bkpath = href_info.bookPath;
         QString lower_bkpath = bkpath.toLower();
         QString id = me.m_id;
@@ -2727,7 +2746,7 @@ EpubStructureNormalizer::Result EpubStructureNormalizer::normalizeOpfManifest(co
         }
 
         QString original_bkpath = lower_bkpath_to_original_bkpath[lower_bkpath];
-        if (original_bkpath == opf->GetRelativePath()) {
+        if (original_bkpath == plan.opfPath) {
             addLocatedResult(result, error_type, opfpath, opfManifestLocation(opf_index, i, QStringLiteral("href")),
                              QStringLiteral("EPUBCheck：manifest 不应登记 OPF package document 自身，已删除 href【%1】。").arg(me.m_href));
             opf_modified = true;
@@ -2739,7 +2758,7 @@ EpubStructureNormalizer::Result EpubStructureNormalizer::normalizeOpfManifest(co
                              QStringLiteral("OPF规范：大小写不一致：发现 OPF 超链接【%1】与实际路径大小写不一致，已自动校正。").arg(me.m_href));
             opf_modified = true;
         }
-        me.m_href = manifestHrefForBookPath(original_bkpath, opf->GetFolder());
+        me.m_href = manifestHrefForBookPath(original_bkpath, plan.opfFolder);
 
         QString expected_media_type = mediaTypeForBookPath(original_bkpath, tempfolder);
         if (!expected_media_type.isEmpty() && me.m_mtype != expected_media_type) {
@@ -2760,7 +2779,7 @@ EpubStructureNormalizer::Result EpubStructureNormalizer::normalizeOpfManifest(co
     foreach(ManifestEntry me, new_manifest) {
         all_ids_without_duplication << me.m_id;
         manifest_by_id[me.m_id] = me;
-        ManifestHrefInfo href_info = manifestHrefInfo(me.m_href, opf->GetFolder());
+        ManifestHrefInfo href_info = manifestHrefInfo(me.m_href, plan.opfFolder);
         if (href_info.isLocal) {
             manifest_by_lower_bkpath[href_info.bookPath.toLower()] = me;
         }
@@ -2771,13 +2790,14 @@ EpubStructureNormalizer::Result EpubStructureNormalizer::normalizeOpfManifest(co
 
     QStringList lower_bkpath_on_manifest;
     foreach(ManifestEntry me, new_manifest) {
-        ManifestHrefInfo href_info = manifestHrefInfo(me.m_href, opf->GetFolder());
+        ManifestHrefInfo href_info = manifestHrefInfo(me.m_href, plan.opfFolder);
         if (href_info.isLocal) {
             lower_bkpath_on_manifest << href_info.bookPath.toLower();
         }
     }
 
     foreach(QString filepath, filepath_list) {
+        if (!progress(visited++, total)) return {};
         QString bkpath = filepath.mid(tempfolder.size() + 1);
         QString lower_bkpath = bkpath.toLower();
 
@@ -2795,18 +2815,16 @@ EpubStructureNormalizer::Result EpubStructureNormalizer::normalizeOpfManifest(co
         result.bookBrowserRefreshRequired = true;
         opf_modified = true;
 
-        if (!options.dryRun && !m_Book->GetFolderKeeper()->GetAllBookPaths().contains(bkpath)) {
-            Resource* resource = m_Book->GetFolderKeeper()->AddContentFileToFolder(filepath, false, media_type, bkpath);
-            if (resource->Type() == Resource::HTMLResourceType) {
-                HTMLResource* hresource = qobject_cast<HTMLResource*>(resource);
-                if (hresource) {
-                    hresource->SetText(HTMLEncodingResolver::ReadHTMLFile(filepath));
-                }
-            }
+        if (!options.dryRun && !known.contains(bkpath)) {
+            const bool html = media_type == "application/xhtml+xml" || media_type == "text/html";
+            plan.additions.append({{}, bkpath, filepath,
+                html ? Resource::HTMLResourceType : Resource::GenericResourceType,
+                media_type, p.m_package.m_version,
+                html ? HTMLEncodingResolver::ReadHTMLFile(filepath) : QString()});
         }
 
         ManifestEntry me;
-        me.m_href = Utility::URLEncodePath(Utility::buildRelativePath(opf->GetRelativePath(), bkpath));
+        me.m_href = Utility::URLEncodePath(Utility::buildRelativePath(plan.opfPath, bkpath));
         QString unique_id = bkpath_info.baseName();
         if (unique_id.isEmpty()) {
             unique_id = QStringLiteral("resource");
@@ -2844,7 +2862,7 @@ EpubStructureNormalizer::Result EpubStructureNormalizer::normalizeOpfManifest(co
             QList<int> nav_candidates;
             for (int i = 0; i < new_manifest.count(); i++) {
                 const ManifestEntry me = new_manifest.at(i);
-                ManifestHrefInfo href_info = manifestHrefInfo(me.m_href, opf->GetFolder());
+                ManifestHrefInfo href_info = manifestHrefInfo(me.m_href, plan.opfFolder);
                 QFileInfo info(href_info.bookPath);
                 const QString filename = info.fileName().toLower();
                 if (me.m_mtype == "application/xhtml+xml" &&
@@ -2921,7 +2939,7 @@ EpubStructureNormalizer::Result EpubStructureNormalizer::normalizeOpfManifest(co
         }
 
         ManifestEntry spine_entry = manifest_by_id.value(idref);
-        ManifestHrefInfo spine_href_info = manifestHrefInfo(spine_entry.m_href, opf->GetFolder());
+        ManifestHrefInfo spine_href_info = manifestHrefInfo(spine_entry.m_href, plan.opfFolder);
         if (!spine_href_info.isLocal) {
             addLocatedResult(result, warning_type, opfpath, opfSpineLocation(opf_index, i, QStringLiteral("idref")),
                              QStringLiteral("EPUBCheck：spine 项【%1】引用远程 Manifest 资源，阅读器可能无法作为阅读顺序内容处理。").arg(idref));
@@ -2966,7 +2984,7 @@ EpubStructureNormalizer::Result EpubStructureNormalizer::normalizeOpfManifest(co
             continue;
         }
 
-        const QString guide_bkpath = Utility::buildBookPath(Utility::URLDecodePath(guide_url.path()), opf->GetFolder());
+        const QString guide_bkpath = Utility::buildBookPath(Utility::URLDecodePath(guide_url.path()), plan.opfFolder);
         if (!manifest_by_lower_bkpath.contains(guide_bkpath.toLower())) {
             addLocatedResult(result, warning_type, opfpath, opfGuideLocation(opf_index, i, QStringLiteral("href")),
                              QStringLiteral("EPUBCheck：guide 引用【%1】没有对应的 Manifest 内容项。").arg(ge.m_href));
@@ -2997,13 +3015,7 @@ EpubStructureNormalizer::Result EpubStructureNormalizer::normalizeOpfManifest(co
                     return result;
                 }
             }
-            // SetText() clears the undo stack and, when called after a background
-            // save, can be overwritten by the delayed cache flush. An undoable
-            // edit stays in the editor whether or not the OPF tab is current.
-            QWriteLocker locker(&opf->GetLock());
-            if (updated != opf_source) {
-                opf->SetTextAsUndoableEdit(updated);
-            }
+            plan.updatedOpf = updated;
         }
     }
 

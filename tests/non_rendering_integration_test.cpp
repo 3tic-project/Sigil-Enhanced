@@ -7,6 +7,7 @@
 #include "ResourceObjects/HTMLResource.h"
 #include "ResourceObjects/OPFResource.h"
 #include "BuiltinPlugins/VerticalToHorizontalConverter.h"
+#include "BuiltinPlugins/EpubStructureNormalizer.h"
 #include <QApplication>
 #include <QDir>
 #include <QFile>
@@ -287,6 +288,40 @@ void layoutConversion(Book *book)
     page->GetTextDocumentForWriting().undo();
     require(page->GetText() == source, "Layout conversion lost undo history");
 }
+
+void structureRepair(Book *book)
+{
+    using Normalizer = BuiltinPlugins::EpubStructureNormalizer;
+    auto *opf = book->GetOPF();
+    const QString original = opf->GetText();
+    const QString invalid = QString(original).replace("href='a.xhtml' media-type='application/xhtml+xml'",
+                                                       "href='a.xhtml' media-type='text/plain'");
+    require(invalid != original, "Missing manifest item");
+    opf->SetText(invalid);
+    const auto dispatch = BookTaskProgress::forWindow(nullptr, "Structure");
+    Normalizer cancel(book, [&](const BuiltinPlugins::BookTask::Work &work) {
+        dispatch(work);
+        return false;
+    });
+    const auto cancelled = cancel.normalize();
+    require(cancelled.cancelled && !cancelled.modified && opf->GetText() == invalid,
+            "Cancelled manifest repair wrote to the book");
+    Normalizer conflict(book, [&](const BuiltinPlugins::BookTask::Work &work) {
+        const bool done = dispatch(work);
+        opf->SetText(invalid + " ");
+        return done;
+    });
+    require(conflict.normalize().cancelled && opf->GetText() == invalid + " ", "Stale manifest applied");
+    opf->SetText(invalid);
+    Normalizer normalizer(book, dispatch);
+    Normalizer::Options preview;
+    preview.dryRun = true;
+    require(normalizer.normalize(preview).modified && opf->GetText() == invalid, "Manifest dry-run wrote changes");
+    const auto repaired = normalizer.normalize();
+    require(!repaired.cancelled && repaired.modified && opf->GetText() == original, "OPF repair corrupted source");
+    opf->GetTextDocumentForWriting().undo();
+    require(opf->GetText() == invalid, "OPF repair did not preserve undo");
+}
 }
 
 int main(int argc, char **argv)
@@ -312,6 +347,7 @@ int main(int argc, char **argv)
         ImportEPUB importer(QString::fromLocal8Bit(argv[2]));
         const auto book = importer.GetBook();
         layoutConversion(book.data());
+        structureRepair(book.data());
     } catch (const std::exception &error) {
         qCritical("%s", error.what());
         return 1;

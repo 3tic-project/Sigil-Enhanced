@@ -709,14 +709,19 @@ bool MainWindow::NormalizeEpubStructure()
 
 bool MainWindow::RunEpubStructureNormalization()
 {
-    QApplication::setOverrideCursor(Qt::WaitCursor);
-    if (!CanStandardizeEpubLayout(tr("Normalize EPUB structure"))) {
-        QApplication::restoreOverrideCursor();
+    if (!CanStandardizeEpubLayout(tr("Normalize EPUB structure"))) return false;
+    const auto book = m_Book;
+    const auto dispatch = BookTaskProgress::forWindow(this, tr("Checking EPUB structure"));
+    BuiltinPlugins::EpubStructureNormalizer normalizer(book.data(),
+        [&](const BuiltinPlugins::BookTask::Work &work) {
+            return book == m_Book && dispatch(work) && book == m_Book;
+        });
+    BuiltinPlugins::EpubStructureNormalizer::Result result = normalizer.normalize();
+    if (result.cancelled) {
+        ShowMessageOnStatusBar(tr("EPUB structure normalization cancelled or the book changed."));
         return false;
     }
-
-    BuiltinPlugins::EpubStructureNormalizer normalizer(m_Book.data());
-    BuiltinPlugins::EpubStructureNormalizer::Result result = normalizer.normalize();
+    QApplication::setOverrideCursor(Qt::WaitCursor);
     QHash<Resource*, QString> paths_before_layout = CaptureResourcePaths(m_Book.data());
     QList<ValidationResult> layout_results;
     bool layout_modified = ApplyStandardEpubLayout(&layout_results);
