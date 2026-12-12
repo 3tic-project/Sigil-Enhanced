@@ -367,7 +367,7 @@ bool CleanSource::ReformatMendAll(QList <HTMLResource *> resources)
     bool book_modified = false;
     foreach(HTMLResource * resource, resources) {
         progress.setValue(progress_value++);
-        qApp->processEvents();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::UpdateRequest);
         QWriteLocker locker(&resource->GetLock());
         QString source = resource->GetText();
         QString version = resource->GetEpubVersion();

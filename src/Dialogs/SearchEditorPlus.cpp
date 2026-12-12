@@ -75,7 +75,6 @@ void SearchEditorPlus::ShowMessage(const QString &message)
 {
     ui.Message->setText(message);
     ui.Message->repaint();
-    QApplication::processEvents();
 }
 
 bool SearchEditorPlus::SaveData(QList<SearchEditorModelPlus::searchEntry *> entries, QString filename)

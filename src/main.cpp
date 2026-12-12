@@ -183,7 +183,6 @@ static void file_new()
     MainWindow *w = GetMainWindow(QStringList());
     w->show();
     w->activateWindow();
-    QCoreApplication::processEvents();
 }
 
 static void file_open()
@@ -959,7 +958,6 @@ int main(int argc, char *argv[])
                         MainWindow *w = GetMainWindow(QStringList());
                         w->show();
                         w->activateWindow();
-                        QCoreApplication::processEvents();
                     }
                 });
             });

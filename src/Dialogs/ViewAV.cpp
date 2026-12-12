@@ -75,7 +75,6 @@ QSize ViewAV::sizeHint()
 void ViewAV::ShowAV(QString path)
 {
     m_av->ShowAV(path);
-    QApplication::processEvents();
 }
 
 void ViewAV::ReloadViewer()

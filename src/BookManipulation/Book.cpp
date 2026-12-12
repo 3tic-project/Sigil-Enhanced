@@ -1778,7 +1778,7 @@ bool Book::SafePrettyPrintResources(QList<HTMLResource*> resources)
     bool book_modified = false;
     foreach(HTMLResource * html_resource, resources) {
         progress.setValue(progress_value++);
-        qApp->processEvents();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::UpdateRequest);
         QString version = html_resource->GetEpubVersion();
         QString original_source;
         QString newsource;

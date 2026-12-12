@@ -128,12 +128,11 @@ void Reports::CreateReports(QSharedPointer<Book> book)
 
     foreach(QString report_type, REPORT_TYPES) {
         progress.setValue(++progress_value);
-        qApp->processEvents();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::UpdateRequest);
         // qDebug() << "Creating Report: " << report_type;
         CreateReport(book, report_type);
     }
     progress.setValue(REPORT_TYPES.count());
-    qApp->processEvents();
 
 }
 

@@ -65,7 +65,7 @@ QStringList BookBrowser::AddFiles(QStringList &filepaths)
             // Set progress value and ensure dialog has time to display when doing extensive updates
             // Set ahead of actual add since it can abort in several places
             progress.setValue(progress_value++);
-            qApp->processEvents(QEventLoop::ExcludeUserInputEvents);
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::UpdateRequest);
         }
 
         QString filename = QFileInfo(filepath).fileName();

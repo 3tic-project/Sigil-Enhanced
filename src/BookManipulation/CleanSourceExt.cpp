@@ -38,7 +38,7 @@ bool CleanSource::ReformatAllWithParser(QList <HTMLResource*> resources, XhtmlFo
     HTMLResource* resource;
     foreach(resource, resources) {
         progress.setValue(progress_value++);
-        qApp->processEvents();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::UpdateRequest);
         QWriteLocker locker(&resource->GetLock());
         QString source = resource->GetText();
 

@@ -69,7 +69,6 @@ QSize ViewFont::sizeHint()
 void ViewFont::ShowFont(QString path)
 {
     m_fv->ShowFont(path);
-    QApplication::processEvents();
 }
 
 void ViewFont::ReloadViewer()

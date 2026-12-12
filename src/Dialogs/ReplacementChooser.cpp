@@ -149,7 +149,6 @@ void ReplacementChooser::CreateTable()
     
     m_current_count = 0;
     foreach(Resource* resource, resources ) {
-        qApp->processEvents();
         QString bookpath = resource->GetRelativePath();
         QString text;
         HTMLResource *html_resource = qobject_cast<HTMLResource *>(resource);

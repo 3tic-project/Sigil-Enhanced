@@ -46,19 +46,16 @@ bool Index::BuildIndex(QList<HTMLResource *> html_resources)
     IndexEntries::instance().Clear();
     // Display progress dialog
     QProgressDialog progress(QObject::tr("Creating Index..."), QObject::tr("Cancel"), 0, html_resources.count(), QApplication::activeWindow());
+    // Let QProgressDialog handle its Cancel button while the book and its
+    // other windows cannot receive input during the sequential write pass.
+    progress.setWindowModality(Qt::ApplicationModal);
     progress.setMinimumDuration(0);
     int progress_value = 0;
     progress.setValue(progress_value);
-    qApp->processEvents();
     // Must do sequentially in order to keep sections in order
     foreach(HTMLResource * html_resource, html_resources) {
-        // Set progress value and ensure dialog has time to display when doing extensive updates
-        if (progress.wasCanceled()) {
-            return false;
-        }
-
         progress.setValue(progress_value++);
-        qApp->processEvents();
+        if (progress.wasCanceled()) return false;
         AddIndexIDsOneFile(html_resource);
     }
     return true;

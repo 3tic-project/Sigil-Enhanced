@@ -159,7 +159,6 @@ void DryRunReplace::CreateTable()
     
     int count = 0;
     foreach(Resource* resource, resources ) {
-        qApp->processEvents(QEventLoop::ExcludeUserInputEvents);
         QString bookpath = resource->GetRelativePath();
         QString text;
         HTMLResource *html_resource = qobject_cast<HTMLResource *>(resource);

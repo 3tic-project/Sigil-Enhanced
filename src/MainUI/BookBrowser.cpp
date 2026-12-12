@@ -908,7 +908,7 @@ QStringList BookBrowser::AddExisting(bool only_multimedia, bool only_images, QSt
             // Set progress value and ensure dialog has time to display when doing extensive updates
             // Set ahead of actual add since it can abort in several places
             progress.setValue(progress_value++);
-            qApp->processEvents(QEventLoop::ExcludeUserInputEvents);
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::UpdateRequest);
         }
 
         // Check if the file matches the type requested for adding

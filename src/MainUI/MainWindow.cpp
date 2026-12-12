@@ -1942,7 +1942,6 @@ void MainWindow::runPlugin(QAction *action)
     if (!ExecutePluginByName(pname, false, PluginLogging::Origin::Menu, nullptr, nullptr, &error)) {
         Utility::DisplayStdErrorDialog(error.isEmpty() ? tr("Unable to start plugin.") : error);
     }
-    qApp->processEvents(QEventLoop::ExcludeUserInputEvents);
 }
 
 QList<Resource*>  MainWindow::GetBookBrowserSelectedResources() {
@@ -2720,7 +2719,6 @@ void MainWindow::Open()
             MainWindow *new_window = new MainWindow(filename);
             new_window->show();
             new_window->activateWindow();
-            qApp->processEvents(QEventLoop::ExcludeUserInputEvents);
 #else
             LoadFile(filename);
 #endif
@@ -2764,7 +2762,6 @@ void MainWindow::OpenRecentFile()
             MainWindow *new_window = new MainWindow(filename);
             new_window->show();
             new_window->activateWindow();
-            qApp->processEvents(QEventLoop::ExcludeUserInputEvents);
 
 #else
             LoadFile(filename);
@@ -3267,7 +3264,6 @@ void MainWindow::AddDroppedFiles(const QStringList& filepaths)
             if (last_window) {
                 last_window->activateWindow();
             }
-            qApp->processEvents(QEventLoop::ExcludeUserInputEvents);
             return;
         }
         if (msgbox.clickedButton() != add_button) {
@@ -4443,7 +4439,6 @@ void MainWindow::QuickLaunchPlugin(int i)
                 Utility::DisplayStdErrorDialog(
                     error.isEmpty() ? tr("Unable to start plugin.") : error);
             }
-            qApp->processEvents(QEventLoop::ExcludeUserInputEvents);
         }
     }
 }
@@ -4461,7 +4456,6 @@ void MainWindow::QuickLaunchAutomate(int i)
                 QString automatefile = Utility::DefinePrefsDir() + "/automate" + lname + ".txt";
                 RunAutomate(automatefile);
             }
-            qApp->processEvents(QEventLoop::ExcludeUserInputEvents);
         }
     }
 }

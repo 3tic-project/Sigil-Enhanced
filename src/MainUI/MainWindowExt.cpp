@@ -585,7 +585,6 @@ bool MainWindow::ConvertKfxFile(const QString& sourcePath,
         new_window->show();
         new_window->raise();
         new_window->activateWindow();
-        qApp->processEvents();
         ShowMessageOnStatusBar(normalizeStructure ?
                                tr("KFX converted, normalized, and opened in a new window.") :
                                tr("KFX converted and opened in a new window."));

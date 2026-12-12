@@ -391,7 +391,6 @@ bool Utility::SDeleteFile(const QString &fullfilepath)
     bool deleted = file.remove();
     // Some multiple file deletion operations fail on Windows, so we try once more.
     if (!deleted) {
-        qApp->processEvents();
         SleepFunctions::msleep(100);
         deleted = file.remove();
     }
