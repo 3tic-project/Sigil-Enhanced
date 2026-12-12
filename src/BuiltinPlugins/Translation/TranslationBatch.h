@@ -35,7 +35,7 @@ struct ParsedBatch {
 QList<QList<BatchText>> makeBatches(const QList<BatchText> &items, const BatchLimits &limits,
                                    bool includeTranslation = false);
 QJsonArray normalizeTerms(const QJsonValue &value, QString *error = nullptr);
-QJsonArray mergeTerms(const QJsonArray &existing, const QJsonArray &incoming);
+QJsonArray mergeTerms(const QJsonArray &existing, const QJsonArray &incoming, bool manual = false);
 QJsonArray unifyAliases(const QJsonArray &terms);
 QList<QList<QJsonObject>> relatedTermGroups(const QJsonArray &terms, int maximum = 120);
 QList<BatchText> splitParagraph(const BatchText &item, int maximumCharacters, bool pair = false);

@@ -52,7 +52,7 @@
 | `translation.run` | 异步启动扫描、聚合、翻译、校正和格式修正 |
 | `translation.status` | 读取实际进度、问题位置和用量 |
 | `translation.control` | 暂停、继续、停止、补缺 |
-| `translation.context` | 分页读取或更新临时资料；更新使用 terms 数组、plan 对象或 memory 字符串，兼容旧 value 参数 |
+| `translation.context` | 分页读取或更新临时资料；更新使用 terms 数组、plan 对象或 memory 字符串，兼容旧 value 参数。术语默认按 source 合并，手动修正可更新锁定的旧译名，保留未提及的词条和已有别名。仅在明确要求整表替换或清空时设置 replace_glossary:true |
 | `translation.revise` | 根据术语调整或用户要求批量校正译文 |
 | `translation.format` | 应用中文阅读或保留格式预设 |
 | `translation.save_glossary` | 将词表保存到实际 Misc 目录 |

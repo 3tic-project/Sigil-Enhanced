@@ -238,11 +238,17 @@ int main(int argc, char **argv)
         QJsonObject {{"source", "ミナ"}, {"target", "米娜"}, {"locked", true}}}}}).ok, "typed glossary tool parameter");
     require(contextTool->execute({{"kind", "glossary"}, {"action", "update"},
         {"value", QStringLiteral("[{\"source\":\"リク\",\"target\":\"陆\"}]")}}).ok, "provider JSON-string glossary accepted without extra model turns");
+    require(contextTool->execute({{"kind", "glossary"}, {"action", "update"}, {"terms", QJsonArray {
+        QJsonObject {{"source", "ミナ"}, {"target", "美奈"}}}}}).ok, "correct a single locked term");
+    const auto corrected = controller.context({}).data.value("terms").toArray();
+    require(corrected.size() == 3 && corrected.at(1).toObject().value("target") == "美奈"
+        && corrected.at(1).toObject().value("locked").toBool()
+        && corrected.at(2).toObject().value("target") == "陆", "partial updates retain scan results and other user mappings");
     require(contextTool->execute({{"kind", "plan"}, {"action", "update"}, {"plan", QJsonObject {{"goal", "translate"}}}}).ok, "typed temporary plan");
     require(contextTool->execute({{"kind", "memory"}, {"action", "update"}, {"memory", "short memory"}}).ok, "typed temporary memory");
     require(!contextTool->execute({{"kind", "glossary"}, {"action", "update"}, {"value", "[broken"}}).ok, "malformed string glossary rejected strictly");
     require(!contextTool->execute({{"kind", "glossary"}, {"action", "update"}, {"plan", QJsonObject {}}}).ok, "mismatched context field rejected");
-    require(controller.context({{"kind", "glossary"}, {"action", "update"}, {"value", QJsonArray {
+    require(controller.context({{"kind", "glossary"}, {"action", "update"}, {"replace_glossary", true}, {"value", QJsonArray {
         QJsonObject {{"source", "本名"}, {"target", "旧译"}, {"aliases", QJsonArray {"名前"}}}}}}).ok, "manual alias imported");
     controller.setConfigurationProvider([]() { auto config = configuration(); config.reviewWithAgent = true; return config; });
     std::atomic_int aliasReviews {0};

@@ -145,7 +145,7 @@ QJsonArray normalizeTerms(const QJsonValue &value, QString *error)
     return result;
 }
 
-QJsonArray mergeTerms(const QJsonArray &existing, const QJsonArray &incoming)
+QJsonArray mergeTerms(const QJsonArray &existing, const QJsonArray &incoming, bool manual)
 {
     QJsonArray result = existing;
     QHash<QString, int> positions;
@@ -156,8 +156,9 @@ QJsonArray mergeTerms(const QJsonArray &existing, const QJsonArray &incoming)
         if (!positions.contains(source)) { positions.insert(source, result.size()); result.append(object); continue; }
         const int i = positions.value(source);
         auto current = result.at(i).toObject();
-        if (current.value(QStringLiteral("locked")).toBool()) continue;
-        if (!object.value(QStringLiteral("target")).toString().isEmpty()) current[QStringLiteral("target")] = object.value(QStringLiteral("target"));
+        if (!manual && current.value(QStringLiteral("locked")).toBool()) continue;
+        if (manual) current["locked"] = object.value("locked");
+        if (manual || !object.value(QStringLiteral("target")).toString().isEmpty()) current[QStringLiteral("target")] = object.value(QStringLiteral("target"));
         QJsonArray aliases = current.value(QStringLiteral("aliases")).toArray();
         for (const auto &alias : object.value(QStringLiteral("aliases")).toArray()) if (!aliases.contains(alias)) aliases.append(alias);
         current[QStringLiteral("aliases")] = aliases;

@@ -1004,7 +1004,11 @@ TranslationController::Result TranslationController::context(const QJsonObject &
                 if (!original.at(i).toObject().contains("locked") && !term.value("target").toString().isEmpty()) term["locked"] = true;
                 manual[i] = term;
             }
-            m_terms = unifyAliases(mergeTerms({}, manual));
+            // The Agent often sends just the corrected rows, even for a large imported glossary.
+            const auto prior = args.value("replace_glossary").toBool() ? QJsonArray{} : m_terms;
+            const auto merged = mergeTerms(prior, manual, true);
+            if (merged.size() > 10000) return Result::error("INVALID_GLOSSARY", tr("Too many glossary entries"));
+            m_terms = unifyAliases(merged);
         } else if (kind == QLatin1String("memory") && value.isString()) m_memory = value.toString().left(8000);
         else if (kind == QLatin1String("plan") && value.isObject()) {
             m_plan = value.toObject();
