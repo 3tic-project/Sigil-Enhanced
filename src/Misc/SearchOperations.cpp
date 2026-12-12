@@ -32,6 +32,7 @@
 
 #include "BookManipulation/CleanSource.h"
 #include "Misc/SearchOperations.h"
+#include "Misc/ReplaceFunctions.h"
 #include "Misc/SettingsStore.h"
 #include "Misc/Utility.h"
 #include "PCRE2/PCRECache.h"
@@ -136,17 +137,51 @@ int RunSnapshotSearch(const QList<SearchOperations::SearchGroup> &groups, bool r
     return count;
 }
 
+std::tuple<QString, int> ExpandMatches(const QString &presearch_regex, const QString &search_regex,
+                                       const QString &text, const QString &replacement,
+                                       const SearchOperations::ReplacementExpander &expander)
+{
+    QList<Utility::MatchInfo> match_infos = Utility::GetSearchInfoWithPreSearch(presearch_regex, search_regex, text);
+
+    QList<SearchOperations::ReplacementMatch> matches;
+    matches.reserve(match_infos.size());
+    for (const Utility::MatchInfo& info : match_infos) {
+        SearchOperations::ReplacementMatch match;
+        match.offset = info.offset;
+        match.captureGroups = info.capture_groups_offsets;
+        matches.append(match);
+    }
+
+    return SearchOperations::ApplyReplacements(text, matches, replacement, expander);
+}
+
 int ReplaceSnapshots(const QList<SearchOperations::SearchGroup> &groups, const QString &presearch,
                      const QString &replacement, bool plus)
 {
     const QString trimmed = replacement.trimmed();
     const bool function = trimmed.startsWith("\\F<") && trimmed.endsWith('>');
-    const bool parallel = !function || SPCRE::isBuiltinFunction(trimmed.mid(3, trimmed.size() - 4));
+    // Resolve once on the GUI thread. A JSON change during the scan must
+    // never turn a native expansion into a worker call to embedded Python.
+    ReplaceFunctions::Builtin builtin = ReplaceFunctions::Builtin::Identity;
+    const bool native = function && ReplaceFunctions::Resolve(
+        trimmed.mid(3, trimmed.size() - 4),
+        Utility::DefinePrefsDir() + "/" + SIGIL_FUNCTION_REPLACE_JSON_FILE, &builtin);
+    const bool parallel = !function || native;
     return RunSnapshotSearch(groups, true, [=](const SearchInput &input) {
         SearchResult result;
-        std::tie(result.text, result.count) = plus
-            ? SearchOperations::PerformGlobalReplacePlus(presearch, input.pattern, replacement, input.text)
-            : SearchOperations::PerformGlobalReplace(input.text, input.pattern, replacement);
+        if (native) {
+            const SearchOperations::ReplacementExpander expand =
+                [builtin](const QString &matched, const auto &captures, const QString &, QString &out) {
+                    out = ReplaceFunctions::Apply(builtin, matched, captures);
+                    return true;
+                };
+            std::tie(result.text, result.count) =
+                ExpandMatches(presearch, input.pattern, input.text, replacement, expand);
+        } else {
+            std::tie(result.text, result.count) = plus
+                ? SearchOperations::PerformGlobalReplacePlus(presearch, input.pattern, replacement, input.text)
+                : SearchOperations::PerformGlobalReplace(input.text, input.pattern, replacement);
+        }
         return result;
     }, parallel);
 }
@@ -354,18 +389,7 @@ std::tuple<QString, int> SearchOperations::PerformGlobalReplacePlus(const QStrin
                                                                     const QString& replacement,
                                                                     const QString& text)
 {
-    QList<Utility::MatchInfo> match_infos = Utility::GetSearchInfoWithPreSearch(presearch_regex, search_regex, text);
     SPCRE* spcre = PCRECache::instance().getObject(search_regex);
-
-    QList<ReplacementMatch> matches;
-    matches.reserve(match_infos.size());
-    for (const Utility::MatchInfo& info : match_infos) {
-        ReplacementMatch match;
-        match.offset = info.offset;
-        match.captureGroups = info.capture_groups_offsets;
-        matches.append(match);
-    }
-
     const ReplacementExpander expander = [spcre](
         const QString& matchedText,
         const QList<std::pair<int, int>>& captureGroups,
@@ -373,7 +397,7 @@ std::tuple<QString, int> SearchOperations::PerformGlobalReplacePlus(const QStrin
         QString& expanded) {
         return spcre->replaceText(matchedText, captureGroups, replacementPattern, expanded);
     };
-    return ApplyReplacements(text, matches, replacement, expander);
+    return ExpandMatches(presearch_regex, search_regex, text, replacement, expander);
 }
 
 //modified: FindReplacePlus

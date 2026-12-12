@@ -271,6 +271,12 @@ void searches(const QString &root)
     require(SearchOperations::CountInFiles("cat", files, false) == 256, "Parallel count failed");
     require(SearchOperations::CountInFilesPlus("<p>(.*?)</p>", "cat", files) == 128, "Plus count failed");
     require(owner.findChildren<TextDocument *>().isEmpty(), "Counting created editor layouts");
+    TextResource native(root, root + "/native.txt");
+    native.SetText("cat <p>cat</p>");
+    require(SearchOperations::ReplaceInAllFIlesPlus("<p>(.*?)</p>", "(cat)", "\\F<uppercase>", {&native}) == 1
+            && native.GetText() == "cat <p>CAT</p>", "Native replacement ignored Plus scope");
+    require(SearchOperations::ReplaceInAllFIles("cat", "\\F<uppercase>", {&native}) == 1
+            && native.GetText() == "CAT <p>CAT</p>", "Native replacement failed");
     require(SearchOperations::ReplaceInAllFIlesPlus("<p>(.*?)</p>", "(cat)", "big \\1", files) == 128,
             "Plus replacement failed");
     require(SearchOperations::ReplaceInAllFIles("cat", "dog", files) == 256, "Parallel replacement failed");
