@@ -237,6 +237,36 @@ int main(int argc, char **argv)
         require(preview.run({{"stages", QJsonArray{"translate"}}}).ok && waitFor([&] { return !preview.running(); })
                 && preview.status().value("translated") == 12, "normal run after preview");
     }
+    {
+        auto sample = makeBook(3);
+        TranslationController selective;
+        selective.setWorkspace(&sample);
+        selective.setConfigurationProvider(configuration);
+        std::atomic_int reviewed{0};
+        selective.setCompletion([&](const auto &, const ModelRequest &request, const auto &) {
+            auto turn = reply(request);
+            const auto payload = QJsonDocument::fromJson(request.messages.last().content.toUtf8()).object();
+            const auto rows = payload.value("items").toArray();
+            if (rows.first().toObject().contains("translation")) {
+                reviewed += rows.size();
+                require(rows.first().toObject().value("translation") == "短", "unexpected paragraph for selective review");
+            } else {
+                QJsonArray items;
+                for (const auto &value : rows) {
+                    const auto row = value.toObject();
+                    const auto text = row.value("source").toString().startsWith("原段1")
+                        ? QStringLiteral("短") : QStringLiteral("这是一段包含姓名和对话的完整译文。");
+                    items.append(QJsonObject{{"n", row.value("n")}, {"text", text}});
+                }
+                turn.content = QString::fromUtf8(QJsonDocument(QJsonObject{{"items", items}}).toJson());
+            }
+            return turn;
+        });
+        require(selective.prepare().ok && selective.run({{"stages", QJsonArray{"translate", "review"}},
+            {"review_flagged_only", true}}).ok && waitFor([&] { return !selective.running(); }), "selective review");
+        require(reviewed.load() == 1 && selective.status().value("reviewed") == 1
+            && selective.status().value("translated") == 3, "selective review must count only the flagged paragraph");
+    }
     auto book = makeBook(300);
     TranslationController controller;
     controller.setWorkspace(&book); controller.setMiscFolder("OPS/Misc");
