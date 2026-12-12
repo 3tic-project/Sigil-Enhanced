@@ -13,32 +13,17 @@ def require(condition: bool, message: str) -> None:
 repo = Path(sys.argv[1]).resolve()
 operations = (repo / "src/Misc/SearchOperations.cpp").read_text(encoding="utf-8")
 
-require(
-    "qApp->processEvents();" not in operations,
-    "search loops must not dispatch unrestricted application events",
-)
-require(
-    "qApp->processEvents(QEventLoop::ExcludeUserInputEvents);" in operations,
-    "search progress pumping must exclude user input",
-)
-
-loop_functions = (
-    "CountInFiles",
-    "ReplaceInAllFIles",
-    "FunctionReplaceInAllFiles",
-    "CountInFilesPlus",
-    "ReplaceInAllFIlesPlus",
-)
-for index, function_name in enumerate(loop_functions):
-    start = operations.index(f"SearchOperations::{function_name}")
-    if index + 1 < len(loop_functions):
-        end = operations.index(f"SearchOperations::{loop_functions[index + 1]}", start)
-    else:
-        end = len(operations)
-    require(
-        "ProcessSearchProgressEvents();" in operations[start:end],
-        f"{function_name} must use the non-reentrant progress event pump",
-    )
+require("processEvents(" not in operations,
+        "search loops must not pump events manually")
+require("QtConcurrent::mapped(inputs, transform)" in operations
+        and "loop.exec(QEventLoop::ExcludeUserInputEvents)" in operations,
+        "whole-book workers must finish without dispatching recursive UI input")
+require(operations.count("return RunSnapshotSearch(") == 3
+        and operations.count("return ReplaceSnapshots(") == 2,
+        "standard and Plus searches must share the snapshot boundary")
+require(operations.index("target->GetText() != inputs.at(i).text")
+        < operations.index("target->SetTextAsUndoableEdit(new_text)"),
+        "check the snapshot before committing any worker result")
 
 for source_name, class_name in (
     ("FindReplace.cpp", "FindReplace"),

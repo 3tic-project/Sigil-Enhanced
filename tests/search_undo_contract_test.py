@@ -20,7 +20,8 @@ text_resource = (repo / "src/ResourceObjects/TextResource.cpp").read_text(encodi
 html_resource = (repo / "src/ResourceObjects/HTMLResource.cpp").read_text(encoding="utf-8")
 
 require(
-    operations.count("SetTextAsUndoableEdit(new_text)") == 6,
+    "target->SetTextAsUndoableEdit(new_text)" in operations
+    and operations.count("SetTextAsUndoableEdit(new_text)") == 3,
     "all standard, Plus, and Python cross-resource search writes must be undoable",
 )
 require(

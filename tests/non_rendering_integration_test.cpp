@@ -15,6 +15,9 @@
 
 #include "Misc/SpellCheck.h"
 
+#include "PCRE2/PCRECache.h"
+#include "Misc/SearchOperations.h"
+
 namespace {
 void require(bool ok, const char *message)
 {
@@ -147,6 +150,41 @@ void spelling()
     spell.setDictionary("zz_ZZ", true);
     require(!spell.spellPS("typo"), "Reload did not discard old dictionary answers");
 }
+
+void searches(const QString &root)
+{
+    auto *regex = PCRECache::instance().getObject("(cat)");
+    auto worker = std::async(std::launch::async, [regex] {
+        auto *other = PCRECache::instance().getObject("(cat)");
+        return other != regex && other->countMatches("cat cat") == 2;
+    });
+    require(worker.get(), "Regex match data shared across threads");
+    SPCRE interpreted("(*NO_JIT)(cat)");
+    require(interpreted.countMatches("cat cat") == 2 && !SPCRE("(").countMatches("invalid"),
+            "Interpreter fallback or invalid pattern failed");
+    QObject owner;
+    QList<Resource *> files;
+    for (int i = 0; i < 128; ++i) {
+        auto *item = new TextResource(root, root + "/" + QString::number(i), &owner);
+        item->SetText("cat <p>cat</p>");
+        files << item;
+    }
+    require(SearchOperations::CountInFiles("cat", files, false) == 256, "Parallel count failed");
+    require(SearchOperations::CountInFilesPlus("<p>(.*?)</p>", "cat", files) == 128, "Plus count failed");
+    require(owner.findChildren<TextDocument *>().isEmpty(), "Counting created editor layouts");
+    require(SearchOperations::ReplaceInAllFIlesPlus("<p>(.*?)</p>", "(cat)", "big \\1", files) == 128,
+            "Plus replacement failed");
+    require(SearchOperations::ReplaceInAllFIles("cat", "dog", files) == 256, "Parallel replacement failed");
+    for (auto *item : files) {
+        auto *text = static_cast<TextResource *>(item);
+        require(text->GetText() == "dog <p>big dog</p>", "Wrong capture substitution");
+        auto &doc = text->GetTextDocumentForWriting();
+        doc.undo();
+        require(text->GetText() == "cat <p>big cat</p>", "Lost first undo level");
+        doc.undo();
+        require(!text->HasChangesSinceBookSave(), "Lost original after second undo");
+    }
+}
 }
 
 int main(int argc, char **argv)
@@ -159,6 +197,7 @@ int main(int argc, char **argv)
         lazyText(scratch.path());
         previewIsolation();
         spelling();
+        searches(scratch.path());
     } catch (const std::exception &error) {
         qCritical("%s", error.what());
         return 1;

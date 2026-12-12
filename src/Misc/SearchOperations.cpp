@@ -25,6 +25,8 @@
 
 #include <QtCore/QtCore>
 #include <QEventLoop>
+#include <QtConcurrent/QtConcurrentMap>
+#include "Misc/SpellCheck.h"
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QProgressDialog>
 
@@ -43,12 +45,107 @@
 namespace
 {
 
-void ProcessSearchProgressEvents()
+struct SearchInput
 {
-    // Search loops must never dispatch clicks, shortcuts, or window-close input.
-    // Doing so can recursively start another replacement or destroy MainWindow
-    // while the outer operation still holds Resource pointers.
-    qApp->processEvents(QEventLoop::ExcludeUserInputEvents);
+    QString text;
+    bool html;
+};
+
+struct SearchResult
+{
+    int count = 0;
+    QString text;
+};
+
+int CountText(const QString &presearch, const QString &pattern, const QString &text)
+{
+    SPCRE *regex = PCRECache::instance().getObject(pattern);
+    if (presearch.isEmpty()) return regex->countMatches(text);
+
+    int count = 0;
+    const auto ranges = Utility::GetPreSearchMatchInfos(presearch, text);
+    for (const auto &range : ranges) {
+        count += regex->countMatches(text.mid(range.first, range.second - range.first));
+    }
+    return count;
+}
+
+template<class Transform>
+int RunSnapshotSearch(const QList<Resource *> &resources, bool replace, Transform transform,
+                      bool parallel = true)
+{
+    Q_ASSERT(QThread::currentThread() == qApp->thread());
+    QList<QPointer<TextResource>> targets;
+    QList<SearchInput> inputs;
+    for (Resource *resource : resources) {
+        if (auto *text = qobject_cast<TextResource *>(resource)) {
+            QReadLocker locker(&text->GetLock());
+            targets.append(text);
+            inputs.append({text->GetText(), qobject_cast<HTMLResource *>(text) != nullptr});
+        }
+    }
+    if (inputs.isEmpty()) return 0;
+
+    QList<SearchResult> results;
+    if (parallel) {
+        // No Resource, editor, or Python objects cross the worker boundary.
+        // Mapped results retain input order even if later files finish first.
+        QProgressDialog progress(replace ? QObject::tr("Replacing search term...")
+                                         : QObject::tr("Counting occurrences.."),
+                                 QString(), 0, inputs.size(), Utility::GetMainWindow());
+        progress.setMinimumDuration(PROGRESS_BAR_MINIMUM_DURATION);
+        progress.setValue(0);
+        QEventLoop loop;
+        QFutureWatcher<SearchResult> watcher;
+        QObject::connect(&watcher, &QFutureWatcher<SearchResult>::progressValueChanged,
+                         &progress, &QProgressDialog::setValue);
+        QObject::connect(&watcher, &QFutureWatcher<SearchResult>::finished, &loop, &QEventLoop::quit);
+        watcher.setFuture(QtConcurrent::mapped(inputs, transform));
+        if (!watcher.isFinished()) loop.exec(QEventLoop::ExcludeUserInputEvents);
+        if (!watcher.isFinished() || watcher.isCanceled()) return -1;
+        results = watcher.future().results();
+    } else {
+        // User-defined Python replacements can carry state across files.
+        for (const auto &input : std::as_const(inputs)) results.append(transform(input));
+    }
+
+    if (results.size() != inputs.size()) return -1;
+    int count = 0;
+    for (qsizetype i = 0; i < inputs.size(); ++i) {
+        const auto &target = targets.at(i);
+        if (!target) return -1;
+        QReadLocker locker(&target->GetLock());
+        if (target->GetText() != inputs.at(i).text) return -1;
+        count += results.at(i).count;
+    }
+    if (replace) {
+        // Validate the complete snapshot before the first undoable edit.
+        // Do not pump events between writes.
+        for (qsizetype i = 0; i < targets.size(); ++i) {
+            const QString &new_text = results.at(i).text;
+            if (new_text == inputs.at(i).text) continue;
+            const auto &target = targets.at(i);
+            if (!target) return -1;
+            QWriteLocker locker(&target->GetLock());
+            target->SetTextAsUndoableEdit(new_text);
+        }
+    }
+    return count;
+}
+
+int ReplaceSnapshots(const QList<Resource *> &resources, const QString &presearch,
+                     const QString &pattern, const QString &replacement, bool plus)
+{
+    const QString trimmed = replacement.trimmed();
+    const bool function = trimmed.startsWith("\\F<") && trimmed.endsWith('>');
+    const bool parallel = !function || SPCRE::isBuiltinFunction(trimmed.mid(3, trimmed.size() - 4));
+    return RunSnapshotSearch(resources, true, [=](const SearchInput &input) {
+        SearchResult result;
+        std::tie(result.text, result.count) = plus
+            ? SearchOperations::PerformGlobalReplacePlus(presearch, pattern, replacement, input.text)
+            : SearchOperations::PerformGlobalReplace(input.text, pattern, replacement);
+        return result;
+    }, parallel);
 }
 
 }
@@ -57,142 +154,22 @@ int SearchOperations::CountInFiles(const QString &search_regex,
                                    QList<Resource *> resources,
                                    bool check_spelling)
 {
-    QProgressDialog progress(QObject::tr("Counting occurrences.."), 0, 0, resources.count(), Utility::GetMainWindow());
-    progress.setMinimumDuration(PROGRESS_BAR_MINIMUM_DURATION);
-    int progress_value = 0;
-    progress.setValue(progress_value);
-    // Count sequentially in order to see if occassional crashes are due to threading
-    int count = 0;
-    foreach(Resource * resource, resources) {
-        progress.setValue(progress_value++);
-        ProcessSearchProgressEvents();
-        count += CountInFile(search_regex, resource, check_spelling);
-    }
-    return count;
+    // The singleton constructor initializes the GUI wait cursor.
+    if (check_spelling) SpellCheck::instance();
+    return RunSnapshotSearch(resources, false, [=](const SearchInput &input) {
+        const int count = check_spelling && input.html
+            ? HTMLSpellCheck::CountMisspelledWords(input.text, 0, input.text.size(), search_regex)
+            : CountText({}, search_regex, input.text);
+        return SearchResult{count, {}};
+    });
 }
-
 
 int SearchOperations::ReplaceInAllFIles(const QString &search_regex,
                                         const QString &replacement,
                                         QList<Resource *> resources)
 {
-    QProgressDialog progress(QObject::tr("Replacing search term..."), 0, 0, resources.count(), Utility::GetMainWindow());
-    progress.setMinimumDuration(PROGRESS_BAR_MINIMUM_DURATION);
-    int progress_value = 0;
-    progress.setValue(progress_value);
-    // Replace sequentially in order to see if occassional crashes are due to threading
-    int count = 0;
-    foreach(Resource * resource, resources) {
-        progress.setValue(progress_value++);
-        ProcessSearchProgressEvents();
-        count += ReplaceInFile(search_regex, replacement, resource);
-    }
-    return count;
+    return ReplaceSnapshots(resources, {}, search_regex, replacement, false);
 }
-
-
-int SearchOperations::CountInFile(const QString &search_regex,
-                                  Resource *resource,
-                                  bool check_spelling)
-{
-    // QReadLocker locker(&resource->GetLock());
-    HTMLResource *html_resource = qobject_cast<HTMLResource *>(resource);
-
-    if (html_resource) {
-        return CountInHTMLFile(search_regex, html_resource, check_spelling);
-    }
-
-    TextResource *text_resource = qobject_cast<TextResource *>(resource);
-
-    if (text_resource) {
-        return CountInTextFile(search_regex, text_resource);
-    }
-
-    // We should never get here.
-    return 0;
-}
-
-
-
-int SearchOperations::CountInHTMLFile(const QString &search_regex,
-                                      HTMLResource *html_resource,
-                                      bool check_spelling)
-{
-    QReadLocker locker(&html_resource->GetLock());
-    // note you can not use a reference here because the text returned from
-    // any text resource can come from an internal cache that can go away
-    const QString text = html_resource->GetText();
-    if (check_spelling) {
-        return HTMLSpellCheck::CountMisspelledWords(text, 0, text.length(), search_regex);
-    } else {
-        return PCRECache::instance().getObject(search_regex)->getEveryMatchInfo(text).count();
-    }
-}
-
-int SearchOperations::CountInTextFile(const QString &search_regex, TextResource *text_resource)
-{
-    QReadLocker locker(&text_resource->GetLock());
-    // note you can not use a reference here because the text returned from
-    // any text resource can come from an internal cache that can go away
-    const QString text = text_resource->GetText();
-    return PCRECache::instance().getObject(search_regex)->getEveryMatchInfo(text).count();
-}
-
-
-int SearchOperations::ReplaceInFile(const QString &search_regex,
-                                    const QString &replacement,
-                                    Resource *resource)
-{
-    // QWriteLocker locker(&resource->GetLock());
-    HTMLResource *html_resource = qobject_cast<HTMLResource *>(resource);
-
-    if (html_resource) {
-        return ReplaceHTMLInFile(search_regex, replacement, html_resource);
-    }
-
-    TextResource *text_resource = qobject_cast<TextResource *>(resource);
-
-    if (text_resource) {
-        return ReplaceTextInFile(search_regex, replacement, text_resource);
-    }
-
-    // We should never get here.
-    return 0;
-}
-
-
-int SearchOperations::ReplaceHTMLInFile(const QString &search_regex,
-                                        const QString &replacement,
-                                        HTMLResource *html_resource)
-{
-    // SettingsStore ss;
-    QWriteLocker locker(&html_resource->GetLock());
-    int count;
-    QString new_text;
-    QString text = html_resource->GetText();
-    std::tie(new_text, count) = PerformGlobalReplace(text, search_regex, replacement);
-    if (new_text != text) {
-        html_resource->SetTextAsUndoableEdit(new_text);
-    }
-    return count;
- }
-
-
-int SearchOperations::ReplaceTextInFile(const QString &search_regex,
-                                        const QString &replacement,
-                                        TextResource *text_resource)
-{
-    QWriteLocker locker(&text_resource->GetLock());
-    int count;
-    QString new_text;
-    QString text = text_resource->GetText();
-    std::tie(new_text, count) = PerformGlobalReplace(text, search_regex, replacement);
-    if (new_text != text) {
-        text_resource->SetTextAsUndoableEdit(new_text);
-    }
-    return count;
-}
-
 
 std::tuple<QString, int> SearchOperations::PerformGlobalReplace(const QString &text,
         const QString &search_regex,
@@ -243,11 +220,6 @@ std::tuple<QString, int> SearchOperations::PerformHTMLSpellCheckReplace(const QS
 }
 
 
-void SearchOperations::Accumulate(int &first, const int &second)
-{
-    first += second;
-}
-
 int SearchOperations::FunctionReplaceInAllFiles(const QString &search_regex,
                                                 const QString &function_name,
                                                 QList<Resource *> resources)
@@ -261,7 +233,6 @@ int SearchOperations::FunctionReplaceInAllFiles(const QString &search_regex,
 
     foreach(Resource * resource, resources) {
        progress.setValue(progress_value++);
-        ProcessSearchProgressEvents();
         QString bookpath = resource->GetRelativePath();
         HTMLResource *html_resource = qobject_cast<HTMLResource *>(resource);
         TextResource *text_resource = qobject_cast<TextResource *>(resource);
@@ -291,48 +262,19 @@ int SearchOperations::CountInFilesPlus(const QString& presearch_regex,
                                        const QString& search_regex,
                                        QList<Resource*> resources)
 {
-    QProgressDialog progress(QObject::tr("Counting occurrences.."), 0, 0, resources.count(), Utility::GetMainWindow());
-    progress.setMinimumDuration(PROGRESS_BAR_MINIMUM_DURATION);
-    int progress_value = 0;
-    progress.setValue(progress_value);
-
-    int count = 0;
-    foreach(Resource * resource, resources) {
-        progress.setValue(progress_value++);
-        ProcessSearchProgressEvents();
-        count += CountInFilePlus(presearch_regex, search_regex, resource);
-    }
-    return count;
+    return RunSnapshotSearch(resources, false, [=](const SearchInput &input) {
+        return SearchResult{CountText(presearch_regex, search_regex, input.text), {}};
+    });
 }
 
-//modified: FindReplacePlus
 int SearchOperations::CountInFilePlus(const QString& presearch_regex,
                                       const QString& search_regex,
                                       Resource* resource)
 {
-    TextResource* text_resource = qobject_cast<TextResource*>(resource);
-    if (!text_resource) return 0;
-
-    QReadLocker locker(&text_resource->GetLock());
-    const QString text = text_resource->GetText();
-
-    SPCRE* spcre = PCRECache::instance().getObject(search_regex);
-    if (presearch_regex.isEmpty()) {
-        return spcre->getEveryMatchInfo(text).count();
-    }
-
-    int count = 0;
-    QList<std::pair<int,int>> match_infos = Utility::GetPreSearchMatchInfos(presearch_regex, text);
-    if (!match_infos.isEmpty()) {
-        for (int i = 0; i < match_infos.count(); ++i) {
-            std::pair<int, int> info = match_infos.at(i);
-            int start = info.first,
-                end = info.second;
-            QString sub_text = text.mid(start, end - start);
-            count += spcre->getEveryMatchInfo(sub_text).count();
-        }
-    }
-    return count;
+    auto *text = qobject_cast<TextResource *>(resource);
+    if (!text) return 0;
+    QReadLocker locker(&text->GetLock());
+    return CountText(presearch_regex, search_regex, text->GetText());
 }
 
 //modified: FindReplacePlus
@@ -390,53 +332,9 @@ int SearchOperations::ReplaceInAllFIlesPlus(const QString& presearch_regex,
                                             const QString& replacement,
                                             QList<Resource*> resources)
 {
-    QProgressDialog progress(QObject::tr("Replacing search term..."), 0, 0, resources.count(), Utility::GetMainWindow());
-    progress.setMinimumDuration(PROGRESS_BAR_MINIMUM_DURATION);
-    int progress_value = 0;
-    progress.setValue(progress_value);
-    // Replace sequentially in order to see if occassional crashes are due to threading
-    int count = 0;
-    foreach(Resource * resource, resources) {
-        progress.setValue(progress_value++);
-        ProcessSearchProgressEvents();
-        count += ReplaceInFilePlus(presearch_regex, search_regex, replacement, resource);
-    }
-    return count;
+    return ReplaceSnapshots(resources, presearch_regex, search_regex, replacement, true);
 }
 
-//modified: FindReplacePlus
-int SearchOperations::ReplaceInFilePlus(const QString& presearch_regex, const QString& search_regex, const QString& replacement, Resource* resource)
-{
-    int count;
-    QString new_text;
-
-    HTMLResource* html_resource = qobject_cast<HTMLResource*>(resource);
-    if (html_resource) {
-        QWriteLocker locker(&html_resource->GetLock());
-        QString text = html_resource->GetText();
-        std::tie(new_text, count) = PerformGlobalReplacePlus(presearch_regex, search_regex, replacement, text);
-        if (new_text != text) {
-            html_resource->SetTextAsUndoableEdit(new_text);
-        }
-        return count;
-    }
-
-    TextResource* text_resource = qobject_cast<TextResource*>(resource);
-    if (text_resource) {
-        QWriteLocker locker(&text_resource->GetLock());
-        QString text = text_resource->GetText();
-        std::tie(new_text, count) = PerformGlobalReplacePlus(presearch_regex, search_regex, replacement, text);
-        if (new_text != text) {
-            text_resource->SetTextAsUndoableEdit(new_text);
-        }
-        return count;
-    }
-
-    // We should never get here.
-    return 0;
-}
-
-//modified: FindReplacePlus
 std::tuple<QString, int> SearchOperations::PerformGlobalReplacePlus(const QString& presearch_regex,
                                                                     const QString& search_regex,
                                                                     const QString& replacement,

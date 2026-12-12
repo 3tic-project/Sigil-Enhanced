@@ -124,44 +124,10 @@ public:
 
 private:
 
-    static int CountInFile(const QString &search_regex,
-                           Resource *resource,
-                           bool check_spelling);
-
-
-    static int CountInHTMLFile(const QString &search_regex,
-                               HTMLResource *html_resource,
-                               bool check_spelling);
-
-
-    static int CountInTextFile(const QString &search_regex,
-                               TextResource *text_resource);
-
-    static int ReplaceInFile(const QString &search_regex,
-                             const QString &replacement,
-                             Resource *resource);
-
-    static int ReplaceHTMLInFile(const QString &search_regex,
-                                 const QString &replacement,
-                                 HTMLResource *html_resource);
-
-    static int ReplaceTextInFile(const QString &search_regex,
-                                 const QString &replacement,
-                                 TextResource *text_resource);
-
     static std::tuple<QString, int> PerformHTMLSpellCheckReplace(const QString &text,
             const QString &search_regex,
             const QString &replacement);
 
-    static void Accumulate(int &first, const int &second);
-
-    //------------- modified: FindPeplacePlus ---------------
-    static int ReplaceInFilePlus(const QString& presearch_regex,
-                                 const QString& search_regex,
-                                 const QString& replacement,
-                                 Resource* resource);
-
-    //-------------------------------------------------------
 };
 
 #endif // SEARCHOPERATIONS_H
