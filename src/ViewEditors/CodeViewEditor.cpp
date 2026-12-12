@@ -99,6 +99,24 @@ static const uint MAX_SPELLING_SUGGESTIONS = 10;
 
 namespace {
 
+// A block boundary is inconclusive because tags may span several lines.
+bool CouldBeInTag(QStringView text, int offset)
+{
+    if (offset == text.size() || text.at(offset) != '<') {
+        for (int i = offset - 1; i >= 0; --i) {
+            if (text.at(i) == '>') return false;
+            if (text.at(i) == '<') break;
+        }
+    }
+    if (offset < text.size() && text.at(offset) != '>') {
+        for (int i = offset + 1; i < text.size(); ++i) {
+            if (text.at(i) == '<') return false;
+            if (text.at(i) == '>') break;
+        }
+    }
+    return true;
+}
+
 class ScopedTextEditBlock
 {
 public:
@@ -156,9 +174,7 @@ CodeViewEditor::CodeViewEditor(HighlighterType high_type, bool check_spelling, Q
     m_ReplacingInSearch(false),
     m_SuppressFindMatchReset(0),
     m_CountSplitOffset(false),
-    m_SplitOffset(0),
-    // ------------------------------------
-    m_regen_taglist(true)
+    m_SplitOffset(0)
 {
     // Drops stay enabled so Book Browser references and this editor's own text
     // drag can land here. Unrelated payloads are ignored in the drag handlers.
@@ -229,6 +245,7 @@ QString CodeViewEditor::cursor_selected_text(const QTextCursor& c) const
 void CodeViewEditor::SetAppearance()
 {
     SettingsStore settings;
+    m_highlightOpenCloseTags = settings.highlightOpenCloseTags();
     if (Utility::IsDarkMode()) {
         // qDebug() << "IsDarkMode returned: true";
         m_codeViewAppearance = settings.codeViewDarkAppearance();
@@ -259,6 +276,7 @@ QSize CodeViewEditor::sizeHint() const
 void CodeViewEditor::CustomSetDocument(TextDocument &ndocument)
 {
     SettingsStore settings;
+    m_tagListRevision = -1;
     setDocument(&ndocument);
     if (m_hightype == Highlight_CSS) {
         // Both CSS views share the document's formats and undo history.
@@ -282,7 +300,7 @@ void CodeViewEditor::CustomSetDocument(TextDocument &ndocument)
 
     ResetFont();
     m_isLoadFinished = true;
-    m_regen_taglist = true;
+    m_tagListRevision = -1;
     if (settings.uiDoubleWidthTextCursor()) setCursorWidth(2);
     emit DocumentSet();
 }
@@ -789,7 +807,6 @@ void CodeViewEditor::ReplaceDocumentText(const QString &new_text, bool normalize
     cursor.removeSelectedText();
     cursor.insertText(txt);
     cursor.endEditBlock();
-    m_regen_taglist = true; // just in case
 }
 
 bool CodeViewEditor::ReplaceSelectedText(const QString &new_text, bool normalize)
@@ -807,7 +824,6 @@ bool CodeViewEditor::ReplaceSelectedText(const QString &new_text, bool normalize
     cursor.setPosition(selectionStart);
     cursor.setPosition(selectionStart + text.length(), QTextCursor::KeepAnchor);
     setTextCursor(cursor);
-    m_regen_taglist = true;
     return true;
 }
 
@@ -994,6 +1010,7 @@ void CodeViewEditor::Zoom()
 void CodeViewEditor::UpdateDisplay()
 {
     SettingsStore settings;
+    m_highlightOpenCloseTags = settings.highlightOpenCloseTags();
     float stored_factor = settings.zoomText();
 
     if (stored_factor != m_CurrentZoomFactor) {
@@ -1464,8 +1481,8 @@ void CodeViewEditor::mouseDoubleClickEvent(QMouseEvent *event)
         const QString selection_mode = settings.codeViewDoubleClickSelection();
         if (m_reformatHTMLEnabled && !isNavigationModifier
             && selection_mode != QLatin1String("word")) {
-            const QString source = toPlainText();
-            MaybeRegenerateTagList(source);
+            MaybeRegenerateTagList();
+            const QString &source = m_TagList.getSource();
             const CodeViewSelectionPolicy::Result selection = selection_mode
                     == QLatin1String("sentence")
                 ? CodeViewSelectionPolicy::FindSentence(
@@ -1770,8 +1787,8 @@ void CodeViewEditor::contextMenuEvent(QContextMenuEvent *event)
 
 void CodeViewEditor::AddTextUnitSelectionContextMenu(QMenu *menu, int position)
 {
-    const QString source = toPlainText();
-    MaybeRegenerateTagList(source);
+    MaybeRegenerateTagList();
+    const QString &source = m_TagList.getSource();
     const CodeViewSelectionPolicy::Result selection =
         CodeViewSelectionPolicy::FindTextUnit(source, m_TagList, position);
     if (!selection.hasSelection()) return;
@@ -2656,6 +2673,7 @@ void CodeViewEditor::focusInEvent(QFocusEvent *event)
     QPlainTextEdit::focusInEvent(event);
     HighlightCurrentLine(false);
     SettingsStore settings;
+    m_highlightOpenCloseTags = settings.highlightOpenCloseTags();
     if (settings.uiDoubleWidthTextCursor()) setCursorWidth(2);
 }
 
@@ -2680,7 +2698,7 @@ void CodeViewEditor::EmitFilteredCursorMoved()
 
 void CodeViewEditor::TextChangedFilter()
 {
-    m_regen_taglist = true;
+    m_tagListRevision = -1;
 
     // Clear marked text to prevent marked area not matching entered text
     // if user types text, uses Undo, etc.
@@ -2755,19 +2773,11 @@ void CodeViewEditor::UpdateLineNumberArea(const QRect &area_to_update, int verti
 
 void CodeViewEditor::MaybeRegenerateTagList()
 {
-    MaybeRegenerateTagList(toPlainText());
-}
-
-void CodeViewEditor::MaybeRegenerateTagList(const QString &source)
-{
-    // calling toPlainText before the initial load is finished causes
-    // a segfault deep inside QTextDocument
-    // if (!m_isLoadFinished) return;
-
-    if (m_regen_taglist) {
-        // qDebug() << "regenerating tag list";
-        m_TagList.reloadLister(source);
-        m_regen_taglist = false;
+    // A cursor change can arrive before textChanged during an edit.
+    if (m_tagListRevision != document()->revision()) {
+        m_TagList.reloadLister(toPlainText());
+        m_tagListRevision = document()->revision();
+        m_wellFormed.reset();
     }
 }
 
@@ -2775,8 +2785,6 @@ void CodeViewEditor::MaybeRegenerateTagList(const QString &source)
 void CodeViewEditor::HighlightCurrentLine(bool highlight_tags)
 {
     QList<QTextEdit::ExtraSelection> extraSelections;
-
-    SettingsStore settings;
 
     // Draw the full width line color.
     QTextEdit::ExtraSelection selection_line;
@@ -2797,55 +2805,29 @@ void CodeViewEditor::HighlightCurrentLine(bool highlight_tags)
     }
     //--------------------------------------------------
 
-    if (highlight_tags && settings.highlightOpenCloseTags()) {
-
-        // If and only if cursor is inside a tag, highlight open and matching close
-        // current cursor position is just before this char at position pos in text
-        QString text = toPlainText();
-        int pos = textCursor().selectionStart();
-
-        // find previous begin tag marker
-        int pb = text.lastIndexOf('<', pos);
-
-        // find next end tag marker
-        int ne = text.indexOf('>', pos);
-
-        // find next begin tag marker *after* this char
-        // and handle case if missing
-        int nb = text.indexOf('<', pos+1);
-        if (nb == -1) nb = text.length()+1;
-
-        // in tag if '<' is closer than '>' when search backwards
-        // and if '>' is closer but than '<' (if it exists) but >= pos  when search forward
-        if ((pb > text.lastIndexOf('>', pos-1)) && (ne >= pos) && (nb > ne)) {
-
-            // if text has changed since last time regenerate the tag list
-            MaybeRegenerateTagList();
-
-            // in a tag
+    if (highlight_tags && m_highlightOpenCloseTags) {
+        const int i = TagIndexAtPosition(textCursor().selectionStart());
+        if (i >= 0) {
             int open_tag_pos = -1;
             int open_tag_len = -1;
             int close_tag_pos = -1;
             int close_tag_len = -1;
-            int i = m_TagList.findFirstTagOnOrAfter(pos);
-            TagLister::TagInfo ti = m_TagList.at(i);
-            if ((pos >= ti.pos) && (pos < ti.pos + ti.len)) {
-                if(ti.ttype == "end") {
-                    open_tag_pos = ti.open_pos;
-                    open_tag_len = ti.open_len;
-                    close_tag_pos = ti.pos;
-                    close_tag_len = ti.len;
-                } else { // all others: single, begin, xmlheader, doctype, comment, cdata, etc
-                    open_tag_pos = ti.pos;
-                    open_tag_len = ti.len;
-                }
-                if (ti.ttype == "begin") {
-                    int j = m_TagList.findCloseTagForOpen(i);
-                    if (j >= 0) {
-                        if (m_TagList.at(j).len != -1) {
-                            close_tag_pos = m_TagList.at(j).pos;
-                            close_tag_len = m_TagList.at(j).len;
-                        }
+            const auto &ti = m_TagList.at(i);
+            if (ti.ttype == "end") {
+                open_tag_pos = ti.open_pos;
+                open_tag_len = ti.open_len;
+                close_tag_pos = ti.pos;
+                close_tag_len = ti.len;
+            } else { // all others: single, begin, xmlheader, doctype, comment, cdata, etc
+                open_tag_pos = ti.pos;
+                open_tag_len = ti.len;
+            }
+            if (ti.ttype == "begin") {
+                int j = m_TagList.findCloseTagForOpen(i);
+                if (j >= 0) {
+                    if (m_TagList.at(j).len != -1) {
+                        close_tag_pos = m_TagList.at(j).pos;
+                        close_tag_len = m_TagList.at(j).len;
                     }
                 }
             }
@@ -3176,8 +3158,11 @@ QList<ElementIndex> CodeViewEditor::GetCaretLocation()
     int pos = textCursor().position();
     MaybeRegenerateTagList();
     // default to top if not well formed to see Preview error message
-    QString qwebpath = "html 1, body -1";
-    if (XhtmlDoc::IsDataWellFormed(m_TagList.getSource())) {
+    QString qwebpath = "html 1,body -1";
+    if (!m_wellFormed.has_value()) {
+        m_wellFormed = XhtmlDoc::IsDataWellFormed(m_TagList.getSource());
+    }
+    if (*m_wellFormed) {
         qwebpath = m_TagList.GeneratePathToTag(pos);
     }
     // qDebug() << "qwebpath: " << qwebpath;
@@ -3431,27 +3416,34 @@ bool CodeViewEditor::IsPositionInBody(int pos)
     return m_TagList.isPositionInBody(pos);
 }
 
-// This routine is time critical as it is called a lot
+int CodeViewEditor::TagIndexAtPosition(int pos)
+{
+    if (!m_isLoadFinished || pos < 0 || pos >= document()->characterCount() - 1) return -1;
+
+    if (m_tagListRevision != document()->revision()) {
+        // Reject ordinary text without rebuilding the index on each keystroke.
+        // When either delimiter is on another line, let TagLister resolve it.
+        const QTextBlock block = document()->findBlock(pos);
+        if (!CouldBeInTag(block.text(), pos - block.position())) return -1;
+        MaybeRegenerateTagList();
+    }
+
+    const int index = m_TagList.findFirstTagOnOrAfter(pos);
+    const auto &tag = m_TagList.at(index);
+    if (tag.len < 0 || pos < tag.pos) return -1;
+
+    // Comments and CDATA can contain literal angle brackets. Preserve the
+    // delimiter check within the candidate range without scanning the chapter.
+    if (tag.ttype == QL1SV("comment") || tag.ttype == QL1SV("cdata")) {
+        const auto text = QStringView(m_TagList.getSource()).sliced(tag.pos, tag.len);
+        if (!CouldBeInTag(text, pos - tag.pos)) return -1;
+    }
+    return index;
+}
+
 bool CodeViewEditor::IsPositionInTag(int pos)
 {
-    QString text = toPlainText();
-    // find previous begin tag marker
-    int pb = text.lastIndexOf('<', pos);
-    // find next end tag marker
-    int ne = text.indexOf('>', pos);
-
-    // find next begin tag marker *after* this char
-    // and handle case if missing
-    int nb = text.indexOf('<', pos+1);
-    if (nb == -1) nb = text.length()+1;
-
-    // in tag if '<' is closer than '>' when search backwards
-    // and if '>' is closer but than '<' (if it exists) but >= pos  when search forward
-    if ((pb > text.lastIndexOf('>', pos-1)) && (ne >= pos) && (nb > ne)) {
-        MaybeRegenerateTagList();
-        return m_TagList.isPositionInTag(pos);
-    }
-    return false;
+    return TagIndexAtPosition(pos) >= 0;
 }
 
 // OpeningTag is can be a begin tag or a single tag

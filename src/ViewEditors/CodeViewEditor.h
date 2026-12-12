@@ -25,6 +25,7 @@
 #define CODEVIEWEDITOR_H
 
 #include <functional>
+#include <optional>
 
 #include <QtCore/QList>
 #include <QtWidgets/QPlainTextEdit>
@@ -615,7 +616,7 @@ private:
     bool IsMarkedText();
 
     void MaybeRegenerateTagList();
-    void MaybeRegenerateTagList(const QString &source);
+    int TagIndexAtPosition(int pos);
 
     QString RemoveFirstTag(const QString &text, const QString &tagname);
     QString RemoveLastTag(const QString &text, const QString &tagname);
@@ -877,7 +878,9 @@ private:
     QString m_element_name;
 
     TagLister m_TagList;
-    bool m_regen_taglist;
+    int m_tagListRevision = -1;
+    std::optional<bool> m_wellFormed;
+    bool m_highlightOpenCloseTags = false;
 
     QString m_mediatype;
     QString m_bookpath;

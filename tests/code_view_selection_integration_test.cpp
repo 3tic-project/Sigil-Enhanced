@@ -115,6 +115,63 @@ static void Load(TestCodeViewEditor &editor, const QString &source, bool is_xhtm
     MainApplication::processEvents();
 }
 
+static void TestCaretPathsAndTagHighlighting()
+{
+    SettingsStore settings;
+    settings.setHighlightOpenCloseTags(true);
+    TestTextDocument document;
+    TestTextDocument other;
+    TestCodeViewEditor editor(document);
+    const QString source = QStringLiteral(
+        "<!DOCTYPE html><html><head><title>t</title></head><body>\n"
+        "<p\n id='x'\n class='y'\n lang='en'>first</p>\n<p>second</p></body></html>");
+    Load(editor, source);
+    auto move = [&](int position) {
+        QTextCursor cursor(editor.document());
+        cursor.setPosition(position);
+        editor.setTextCursor(cursor);
+    };
+    move(source.indexOf(QStringLiteral("class")));
+    const auto highlights = editor.extraSelections();
+    Require(highlights.size() == 3
+                && highlights.at(1).cursor.selectionStart() == source.indexOf(QStringLiteral("<p"))
+                && highlights.at(2).cursor.selectedText() == QStringLiteral("</p>"),
+            "A multiline opening tag did not highlight its matching close");
+    move(source.indexOf(QStringLiteral("first")));
+    Require(editor.extraSelections().size() == 1, "Text retained tag highlights");
+    const auto first = editor.GetCaretLocation();
+    Require(first.size() == 3 && first.at(1).index == 0 && first.last().name == "p",
+            "First paragraph path is incorrect");
+    move(source.indexOf(QStringLiteral("second")));
+    Require(editor.GetCaretLocation().at(1).index == 1, "Cached path failed to follow the caret");
+
+    editor.ReplaceDocumentText(QString(source).replace("first", "a & b"));
+    auto isErrorPage = [&] {
+        const auto path = editor.GetCaretLocation();
+        return path.size() == 2 && path.last().name == "body" && path.last().index == -1;
+    };
+    Require(isErrorPage() && isErrorPage(), "Malformed XHTML lost the preview error location");
+    editor.undo();
+    move(source.indexOf(QStringLiteral("second")));
+    Require(editor.GetCaretLocation().size() == 3, "Undo reused an invalid XML result");
+    editor.redo();
+    Require(isErrorPage(), "Redo reused a valid XML result");
+
+    other.setPlainText(source);
+    editor.CustomSetDocument(other);
+    move(source.indexOf(QStringLiteral("</p>")) + 1);
+    Require(editor.GetCaretLocation().size() == 3 && editor.extraSelections().size() == 3,
+            "Switching documents retained stale tags or validation");
+    settings.setHighlightOpenCloseTags(false);
+    editor.UpdateDisplay();
+    move(source.indexOf(QStringLiteral("</p>")) + 2);
+    Require(editor.extraSelections().size() == 1, "Disabling tag highlighting was ignored");
+    settings.setHighlightOpenCloseTags(true);
+    editor.SetAppearance();
+    move(source.indexOf(QStringLiteral("</p>")) + 3);
+    Require(editor.extraSelections().size() == 3, "Re-enabling tag highlighting was ignored");
+}
+
 static void TestSettingsContract()
 {
     SettingsStore settings;
@@ -391,6 +448,7 @@ int main(int argc, char **argv)
         TestSentenceMode();
         TestTagModifiersAndEditorConsistency();
         TestSelectedTextDrag();
+        TestCaretPathsAndTagHighlighting();
     } catch (const std::exception &error) {
         qCritical("%s", error.what());
         return 1;
