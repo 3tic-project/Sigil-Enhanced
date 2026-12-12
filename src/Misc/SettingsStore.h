@@ -28,6 +28,7 @@
 
 #include <QColor>
 #include <QtCore/QSettings>
+#include <memory>
 #include <QtCore/QString>
 #include <utility>
 
@@ -43,13 +44,31 @@ class QColor;
  * OS X. Also, it implements a variety of settings that are used in
  * a large number of places throughout the application.
  */
-class SettingsStore : public QSettings
+class SettingsStore : public QObject
 {
     Q_OBJECT
 
 public:
     SettingsStore();
-    SettingsStore(QString filename);
+    explicit SettingsStore(const QString &filename);
+    ~SettingsStore() override;
+
+    // Each live scope has its own group and array cursor, including nested
+    // settings calls from synchronous signals.
+    QSettings &backend() { m_dirty = true; return *m_settings; }
+    QVariant value(const QString &key, const QVariant &fallback = {}) const { return m_settings->value(key, fallback); }
+    bool isWritable() const { return m_settings->isWritable(); }
+    bool contains(const QString &key) const { return m_settings->contains(key); }
+    void setValue(const QString &key, const QVariant &value) { m_dirty = true; m_settings->setValue(key, value); }
+    void remove(const QString &key) { m_dirty = true; m_settings->remove(key); }
+    QString group() const { return m_settings->group(); }
+    void beginGroup(const QString &name) { m_settings->beginGroup(name); }
+    void endGroup() { m_settings->endGroup(); }
+    int beginReadArray(const QString &name) { return m_settings->beginReadArray(name); }
+    void beginWriteArray(const QString &name, int size = -1) { m_dirty = true; m_settings->beginWriteArray(name, size); }
+    void setArrayIndex(int index) { m_settings->setArrayIndex(index); }
+    void endArray() { m_settings->endArray(); }
+    void sync() { m_settings->sync(); }
 
     /**
      * The langauge to use for the user interface
@@ -483,6 +502,9 @@ private:
      * this class implements to be set in the wrong place.
      */
     void clearSettingsGroup();
+    std::unique_ptr<QSettings> m_settings;
+    bool m_defaultFile = false;
+    bool m_dirty = false;
 };
 
 #endif // SETTINGSSTORE_H

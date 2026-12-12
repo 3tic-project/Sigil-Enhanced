@@ -68,7 +68,7 @@ VisualTypesettingController::VisualTypesettingController(
       m_cleanPreviewAction(new QAction(tr("Clean Preview"), this))
 {
     SettingsStore preferences;
-    m_settings = BaselineGridSettingsStore::load(preferences, usesDarkPreviewTheme());
+    m_settings = BaselineGridSettingsStore::load(preferences.backend(), usesDarkPreviewTheme());
     m_settings.metricsEnabled = false;
 
     m_showGridAction->setObjectName(QStringLiteral("actionShowBaselineGrid"));
@@ -510,7 +510,7 @@ void VisualTypesettingController::applySettings(const BaselineGridSettings &sett
 void VisualTypesettingController::persistSettings()
 {
     SettingsStore preferences;
-    BaselineGridSettingsStore::save(preferences, m_settings);
+    BaselineGridSettingsStore::save(preferences.backend(), m_settings);
 }
 
 void VisualTypesettingController::updateActions()

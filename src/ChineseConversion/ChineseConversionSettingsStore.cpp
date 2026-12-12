@@ -11,11 +11,11 @@
 ChineseConversionOptions ChineseConversionSettings::Load()
 {
     SettingsStore settings;
-    return LoadFrom(settings);
+    return LoadFrom(settings.backend());
 }
 
 void ChineseConversionSettings::Save(const ChineseConversionOptions& options)
 {
     SettingsStore settings;
-    SaveTo(settings, options);
+    SaveTo(settings.backend(), options);
 }

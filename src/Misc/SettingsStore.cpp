@@ -23,6 +23,8 @@
 *************************************************************************/
 
 #include <QtCore/QLocale>
+#include <QElapsedTimer>
+#include <QThread>
 #include <QtCore/QCoreApplication>
 #include <QPalette>
 #include <QFile>
@@ -158,18 +160,59 @@ static QString KEY_MAIN_MENU_ICON_SIZE = SETTINGS_GROUP + "/" + "main_menu_icon_
 static QString KEY_SHOW_CLIP_SHORTCUT_BADGES = SETTINGS_GROUP + "/" + "show_clip_shortcut_badges";
 static QString KEY_CLIPBOARD_HISTORY_LIMIT = SETTINGS_GROUP + "/" + "clipboard_history_limit";
 
-SettingsStore::SettingsStore()
-    : QSettings(Utility::DefinePrefsDir() + "/" + SETTINGS_FILE, QSettings::IniFormat)
-{  
-    // See QTBUG-40796 and QTBUG-54510 as using UTF-8 as a codec for ini files is very broken
-    // setIniCodec("UTF-8");
+namespace {
+// Retain at most one idle INI object per thread. Never lend a live cursor to
+// another scope. QSettings coalesces pending writes on its event loop.
+struct SettingsCache
+{
+    std::unique_ptr<QSettings> idle;
+    QElapsedTimer lastRefresh;
+};
+
+SettingsCache &settingsCache()
+{
+    thread_local SettingsCache cache;
+    return cache;
+}
 }
 
-SettingsStore::SettingsStore(QString filename)
-    : QSettings(filename, QSettings::IniFormat)
+SettingsStore::SettingsStore()
+    : m_defaultFile(true)
 {
-    // See QTBUG-40796 and QTBUG-54510 as using UTF-8 as a codec for ini files is very broken
-    // setIniCodec("UTF-8");
+    auto &cache = settingsCache();
+    m_settings = std::move(cache.idle);
+    if (!m_settings) {
+        static const QString path = Utility::DefinePrefsDir() + "/" + SETTINGS_FILE;
+        m_settings = std::make_unique<QSettings>(path, QSettings::IniFormat);
+        cache.lastRefresh.start();
+    } else if (cache.lastRefresh.hasExpired(1000)) {
+        // Pick up other processes' edits without stat'ing the INI on every read.
+        m_settings->sync();
+        cache.lastRefresh.restart();
+    }
+}
+
+SettingsStore::SettingsStore(const QString &filename)
+    : m_settings(std::make_unique<QSettings>(filename, QSettings::IniFormat))
+{
+}
+
+SettingsStore::~SettingsStore()
+{
+    if (!m_defaultFile || m_settings->status() != QSettings::NoError) {
+        return;
+    }
+    auto &cache = settingsCache();
+    if (!cache.idle) {
+        clearSettingsGroup();
+        // Preserve write-through for workers with no event loop and for
+        // writes made after the application's event loop has stopped.
+        if (m_dirty && (!qApp || QThread::currentThread() != qApp->thread()
+                        || !QThread::currentThread()->loopLevel() || QCoreApplication::closingDown())) {
+            m_settings->sync();
+        }
+        cache.idle = std::move(m_settings);
+    }
 }
 
 QString SettingsStore::uiLanguage()

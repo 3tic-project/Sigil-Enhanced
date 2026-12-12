@@ -1782,6 +1782,12 @@ if(APPLE AND CMAKE_GENERATOR STREQUAL "Ninja" AND CMAKE_BUILD_TYPE STREQUAL "Deb
                 ${CMAKE_BINARY_DIR}
     )
     set_tests_properties(floating_stylesheet_integration PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
+    add_test(NAME non_rendering_integration
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/run_non_rendering_integration.py
+                ${CMAKE_BINARY_DIR}
+    )
+    set_tests_properties(non_rendering_integration PROPERTIES TIMEOUT 90 RUN_SERIAL TRUE)
+
     add_test(NAME preview_scroll_integration
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/run_preview_scroll_integration.py
                 ${CMAKE_BINARY_DIR}
