@@ -88,7 +88,7 @@ private:
     void abandonToolBatch();
     AgentRunResult cancelRun();
     AgentRunResult failBookTargetChanged(const QString &stage);
-    QJsonObject parseArguments(const QString &json) const;
+    QJsonObject parseArguments(const QString &json, bool *valid = nullptr) const;
     void accumulateRunUsage(const ModelUsage &usage);
     QJsonObject runUsageSummary() const;
 

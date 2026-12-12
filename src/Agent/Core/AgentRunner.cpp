@@ -468,12 +468,14 @@ QJsonObject AgentRunner::runUsageSummary() const
     return summary;
 }
 
-QJsonObject AgentRunner::parseArguments(const QString &json) const
+QJsonObject AgentRunner::parseArguments(const QString &json, bool *valid) const
 {
+    if (valid) *valid = true;
     if (json.trimmed().isEmpty()) return QJsonObject();
     QJsonParseError error;
     const QJsonDocument document = QJsonDocument::fromJson(json.toUtf8(), &error);
     if (error.error != QJsonParseError::NoError || !document.isObject()) {
+        if (valid) *valid = false;
         return QJsonObject();
     }
     return document.object();
@@ -681,7 +683,8 @@ ToolResult AgentRunner::executeTool(const ToolCall &call)
         return missing;
     }
     const AgentToolDescriptor descriptor = tool->descriptor();
-    const QJsonObject arguments = parseArguments(call.argumentsJson);
+    bool validArguments = false;
+    const QJsonObject arguments = parseArguments(call.argumentsJson, &validArguments);
     QJsonObject execution_arguments = arguments;
     const PermissionAction permission = m_policy
         ? m_policy->evaluate(m_mode, descriptor) : PermissionAction::Deny;
@@ -703,6 +706,14 @@ ToolResult AgentRunner::executeTool(const ToolCall &call)
         const ToolResult denied = ToolResult::denied(reason);
         publishToolOutcome(local, denied);
         return denied;
+    }
+
+    if (!validArguments) {
+        auto invalid = ToolResult::failure("INVALID_ARGUMENTS_JSON",
+            "Send a complete JSON object. No tool was executed.");
+        invalid.executed = false;
+        publishToolOutcome(local, invalid);
+        return invalid;
     }
 
     if (permission == PermissionAction::Ask) {
@@ -1254,6 +1265,14 @@ AgentRunResult AgentRunner::continueTurn()
         m_session->append(AgentEventType::ModelRequestCompleted, completed_payload);
         if (!bookTargetMatchesRun()) {
             return failBookTargetChanged(QStringLiteral("after_model_response"));
+        }
+        if (turn.finishReason == "length") {
+            rollbackOpenWork();
+            result.state = AgentRunState::Failed;
+            result.error = QStringLiteral("The model reached its output limit. No calls from this partial reply ran. Continue with a smaller request.");
+            m_session->append(AgentEventType::Error, {{"code", "MODEL_OUTPUT_TRUNCATED"}, {"message", result.error}});
+            setState(result.state);
+            return result;
         }
         const int requested_tool_calls = turn.toolCalls.size();
         const int remaining_tool_calls = qMax(0, m_maxToolCalls - m_runToolCalls);

@@ -375,6 +375,23 @@ int main()
         Require(compact.runTurn("continue").state == AgentRunState::Completed && calls == 3,
                 "usage pressure must schedule one bounded summary request");
     }
+    for (const auto reason : {"length", "tool_calls"}) {
+        AgentSession incomplete;
+        MockModelProvider partial;
+        ModelTurn turn;
+        turn.finishReason = reason;
+        turn.toolCalls.append(ToolCall{"bad", "transaction.begin", "{\"label\":"});
+        partial.addTurn(turn);
+        AgentRunner guarded(&incomplete, &partial, &registry, &book, &policy, &gate, &cancellation);
+        guarded.setMode(AgentMode::Auto);
+        const auto outcome = guarded.runTurn("begin");
+        Require(incomplete.eventsOf(AgentEventType::ToolCompleted).isEmpty() && !book.hasOpenTransaction(),
+                "incomplete arguments silently ran a tool");
+        if (turn.finishReason == "length") Require(outcome.state == AgentRunState::Failed
+                && incomplete.eventsOf(AgentEventType::ToolRequested).isEmpty(), "truncated call was dispatched");
+        else Require(incomplete.eventsOf(AgentEventType::ToolFailed).value(0).payload.value("code")
+                == "INVALID_ARGUMENTS_JSON", "missing malformed parameter diagnostic");
+    }
     AgentSession loop;
     MockModelProvider broken;
     broken.setScript([&](const ModelRequest &request) {
