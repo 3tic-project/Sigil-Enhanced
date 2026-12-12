@@ -194,20 +194,14 @@ Runner 在执行每个模型返回的工具批次之前检查整批大小。若�
 
 ### 请求历史预算
 
-在 **偏好设置 → Native Agent** 中，**Previous-turn history budget** 控制每次正式模型请求
-最多回放多少先前对话，默认 **32 KiB**，范围为 1–512 KiB；设为 **Unlimited**（数值 0）
-可恢复完整回放。这个预算只作用于先前已经完成的用户轮次，不包括系统提示、当前书籍/选区
-上下文，也不限制正在运行的当前轮。当前轮即使本身超过预算也会完整发送，使该轮内已有的
-assistant tool call 与对应 tool result 不会被截断。
+偏好设置中的 **Previous-turn history budget** 仅保留旧设置值，控件已禁用。正常请求保留先前轮次，
+以便复用模型缓存。单条工具结果的模型可见部分最多 8 KiB，超出时保留首尾和截断提示。
+该限制不影响本地事件记录。长任务接近模型窗口时，Agent 会保留用户消息和最近的完整工具交换，
+将较早的交换整理为固定摘要。具体触发条件和失败处理见[长任务压缩与重复错误](#长任务压缩与重复错误)。
 
-裁剪按完整用户轮次选择连续的最近后缀：若再加入一个较旧轮次就超限，则从该轮及更旧轮次
-全部省略，不从轮次中间切开消息。预算以最终 OpenAI 消息对象的紧凑 JSON UTF-8 字节数计算，
-不是模型 token 上限，也不会删除会话日志、Conversation 导出或本地任务记忆。
-
-每个 `model_request_started` 调试事件都包含 `history_context`，记录预算、总计/已发送/已省略
-轮次和消息数、先前轮次总字节/已发送字节及当前轮字节。展开 **Technical details** 可直接看到
-最近请求的已发送轮次、遗漏轮次、预算使用量与始终保留的当前轮大小；多步骤工具任务会随
-最新请求更新当前轮统计。
+正式对话请求的 `model_request_started` 事件通过 `history_context` 记录历史大小、
+前缀复用与摘要状态，通过 `tool_context` 记录已启用的工具组、工具数量与定义字节数。
+单独的摘要请求标记为 `purpose: compaction`。
 
 **Retry** 不是底层 HTTP 自动重试。它会作为新一轮，重新发送用户上次实际提交的文本和
 同一组 scope handles，并重新组装当前内存内容。仅当首个模型请求失败、当前仍是同一
@@ -229,16 +223,15 @@ checkpoint create/restore、`python.run` 及其他不能预览的写工具。
 
 面板先提供核心工具，根据任务与 Skill 自动展开相关领域。模型可用 `tools.enable_group(name)` 挂载
 proof、paragraphs、toc、translation、plugin、preflight、typeset、layout、structure 或 python，
-或用 `skill.load(name)` 加载可用技能。下一次请求刷新前缀，随后继续复用。短追问可沿用最近三条用户消息范围内的技能，
+或用 `skill.load(name)` 加载可用技能。下一次请求刷新前缀，随后继续复用。短追问沿用最近三条用户消息中最近一次明确指定的领域或技能，
 新建会话清空。调试信息用 `deferred_tools` 区分尚未展开的工具，用 `hidden_tools` 记录权限拒绝。
 过滤直接调用 Runner 随后用于执行工具的同一个 `PermissionPolicy`，避免请求目录和实际权限
 各写一套规则。
 
-这是减少请求体和无效工具选择的优化，不是唯一安全边界。模型若仍返回未宣告、拼错或当前
-模式禁止的工具，Runner 会照常按注册表解析并在执行前拒绝，不能靠伪造 tool call 绕过模式。
-每个 `model_request_started.tool_context` 会记录完整/暴露/隐藏工具数、隐藏名称以及过滤前后
-schema 字节；**Technical details** 显示数量和大小，Debug JSON 保留精确字段。schema 大小是
-紧凑 JSON 数组大小，不是 token 估算，也不包括消息正文和 HTTP 包装。
+按需加载只影响模型看到的目录。Runner 对模型返回的每个调用重新查找工具并检查当前权限。
+已注册且有权限的工具即使尚未展开也可以执行，未知或无权限的调用会被拒绝。
+Debug JSON 记录完整、已展开、待展开和因权限隐藏的工具数量。定义大小按紧凑 JSON 数组的字节数计算，
+不包括消息正文和 HTTP 包装，不能直接折算为 token 或费用。
 
 ### Skill 元数据与路由
 
@@ -286,11 +279,14 @@ Debug JSON 的 `model_request_started.tool_context.skills` 包含 `loaded_count`
 `explicit_name` 或准确触发词，不可用时有缺失能力或元数据错误。
 本轮审计与测试记录见 [Agent 能力审计](AgentCapabilityAudit_2026-09-30.md)。
 
-内置四项 Skill：`book-structure`（通用拆合章、正则、Spine、TOC）、`ln-template-typeset`
-（轻小说模板灌稿，完成后跑预检并提示 alt 复核与空闲占位页）、`paragraph-normalization`
-（原生 DIV→P 计划流程）和只读的 `release-preflight`（发行前检查，Ask 模式也可用；只报告，
-不修改书，并如实写出 EPUBCheck/Ace `not_run`）。Skill 只声明真正需要的工具，
-会话清单等辅助工具不作为依赖，避免辅助能力缺失时整份流程不可用。
+| 内置 Skill | 用途 |
+| --- | --- |
+| `book-structure` | 拆章、合章、正则处理、Spine 与目录 |
+| `ln-template-typeset` | 轻小说模板灌稿和预检，提示检查图片替代文字和空闲占位页 |
+| `paragraph-normalization` | 通过原生计划将 DIV 转成 P |
+| `release-preflight` | 只读发行前检查，Ask 模式可用，明确报告未运行的 EPUBCheck 或 Ace |
+| `book-translation` | 试译、批量翻译、校正、术语表和进度恢复 |
+| `plugin-engineering` | 创建插件工程、编辑、预检、测试和部署 |
 
 **Stop** 会取消当前轮次，并回滚尚未提交的暂存事务。已经 commit 的步骤不会被
 `transaction.rollback` 撤销，结果仍标为 Applied；纯文本提交可使用该 Applied 卡上的
@@ -638,7 +634,7 @@ staged excerpt。`read_fragment` 的 `resource_revision` 用于 `patch_fragment.
 `book_revision` 用于 `transaction.commit.expected_book_revision`。旧参数 `expected_revision` 暂时兼容。
 资源修订与书籍修订不能互相推算；资源冲突返回 `RESOURCE_REVISION_CONFLICT` 和当前资源修订。
 事务内 `read_fragment` 会读取暂存文本，提交后须重新读取受影响资源的修订。
-当前轮对话历史超过 128 KiB 时会保留用户请求和近期完整工具交换，并将旧结果整理为有界摘要；若请求估算仍超过模型上下文预算，会在发送前报 `CONTEXT_BUDGET_EXCEEDED`。
+压缩历史后，若请求估算仍超过模型上下文预算，会在发送前报 `CONTEXT_BUDGET_EXCEEDED`。
 一次运行中已有提交而随后失败或停止时，对话会显示“部分应用”摘要。提交已作用于当前书，但 Agent 未保存 EPUB；继续前须重读受影响资源并完成验证。
 
 重复或不匹配错误只返回前 20 个候选位置、最多 512 单元的 expected/actual/context 预览，
