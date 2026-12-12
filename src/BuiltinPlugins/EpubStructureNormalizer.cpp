@@ -2284,7 +2284,7 @@ EpubStructureNormalizer::Result EpubStructureNormalizer::execute(const Options &
         result = {};
         result.cancelled = true;
         addResult(result, ValidationResult::ResType_Warn, QString(),
-                  QStringLiteral("规范化已取消或书籍已更改，未写回任何文件。"));
+                  QObject::tr("The task was cancelled or the book changed. No files were updated."));
         return result;
     }
     if (!options.dryRun) {

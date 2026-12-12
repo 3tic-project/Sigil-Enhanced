@@ -10992,6 +10992,14 @@ Stylesheets that are listed first take precedence over later stylesheets.</sourc
 <context>
     <name>MainWindow</name>
     <message>
+        <source>Analyzing layout</source>
+        <translation>レイアウトを解析しています</translation>
+    </message>
+    <message>
+        <source>Checking EPUB structure</source>
+        <translation>EPUB の構造を確認しています</translation>
+    </message>
+    <message>
         <source>Generate a navigation document from the Table of Contents panel first.</source>
         <translation>先に目次パネルでナビゲーション文書を生成してください。</translation>
     </message>
@@ -21753,6 +21761,14 @@ Entities can be separated by lines, commas, or spaces.</source>
 <context>
     <name>QObject</name>
     <message>
+        <source>Analyzing paragraphs</source>
+        <translation>段落を解析しています</translation>
+    </message>
+    <message>
+        <source>The task was cancelled or the book changed. No files were updated.</source>
+        <translation>処理がキャンセルされたか、書籍が変更されました。ファイルは更新されていません。</translation>
+    </message>
+    <message>
         <location filename="../../BookManipulation/Book.cpp" line="1687"/>
         <source>PrettyPrinting...</source>
         <translation>整形中...</translation>
@@ -25740,6 +25756,10 @@ Continue using the requested filename?</source>
 </context>
 <context>
     <name>ValidationResultsView</name>
+    <message>
+        <source>Checking the OPF manifest</source>
+        <translation>OPF マニフェストを確認しています</translation>
+    </message>
     <message>
         <location filename="../../MainUI/ValidationResultsView.cpp" line="54"/>
         <source>Validation Results</source>

@@ -277,7 +277,7 @@ VerticalToHorizontalConverter::Analysis VerticalToHorizontalConverter::analyze(c
     });
     if (!complete || !(capture(options) == snapshot)) {
         analysis = {};
-        analysis.reasons << QStringLiteral("分析已取消或书籍已更改。");
+        analysis.reasons << QObject::tr("The task was cancelled or the book changed. No files were updated.");
     }
     return analysis;
 }
@@ -638,7 +638,7 @@ VerticalToHorizontalConverter::Result VerticalToHorizontalConverter::convert(con
     const auto snapshot = capture(options);
     const auto cancelled = [&] {
         addResult(result, ValidationResult::ResType_Warn, QString(),
-                  QStringLiteral("转换已取消或书籍已更改，未写回任何文件。"));
+                  QObject::tr("The task was cancelled or the book changed. No files were updated."));
         return result;
     };
     if (!BookTask::run(m_dispatch, [&](const BookTask::Progress &progress) {

@@ -11007,6 +11007,14 @@ Stylesheets that are listed first take precedence over later stylesheets.</sourc
 <context>
     <name>MainWindow</name>
     <message>
+        <source>Analyzing layout</source>
+        <translation>正在分析排版</translation>
+    </message>
+    <message>
+        <source>Checking EPUB structure</source>
+        <translation>正在检查 EPUB 结构</translation>
+    </message>
+    <message>
         <source>Generate a navigation document from the Table of Contents panel first.</source>
         <translation>请先在目录面板中生成导航文档。</translation>
     </message>
@@ -21767,6 +21775,14 @@ Entities can be separated by lines, commas, or spaces.</source>
 <context>
     <name>QObject</name>
     <message>
+        <source>Analyzing paragraphs</source>
+        <translation>正在分析段落</translation>
+    </message>
+    <message>
+        <source>The task was cancelled or the book changed. No files were updated.</source>
+        <translation>任务已取消或书籍已更改，未更新任何文件。</translation>
+    </message>
+    <message>
         <location filename="../../BookManipulation/Book.cpp" line="1687"/>
         <source>PrettyPrinting...</source>
         <translation>打印美化...</translation>
@@ -25754,6 +25770,10 @@ Continue using the requested filename?</source>
 </context>
 <context>
     <name>ValidationResultsView</name>
+    <message>
+        <source>Checking the OPF manifest</source>
+        <translation>正在检查 OPF 清单</translation>
+    </message>
     <message>
         <location filename="../../MainUI/ValidationResultsView.cpp" line="54"/>
         <source>Validation Results</source>

@@ -718,7 +718,7 @@ bool MainWindow::RunEpubStructureNormalization()
         });
     BuiltinPlugins::EpubStructureNormalizer::Result result = normalizer.normalize();
     if (result.cancelled) {
-        ShowMessageOnStatusBar(tr("EPUB structure normalization cancelled or the book changed."));
+        ShowMessageOnStatusBar(QObject::tr("The task was cancelled or the book changed. No files were updated."));
         return false;
     }
     QApplication::setOverrideCursor(Qt::WaitCursor);
@@ -1365,7 +1365,7 @@ bool MainWindow::AnalyzeBrParagraphs()
     ParagraphBatch<BuiltinPlugins::BrParagraphNormalizer> batch;
     if (!batch.prepare(this, book->GetFolderKeeper()->GetResourceTypeList<HTMLResource>(true), false)
         || m_Book != book) {
-        ShowMessageOnStatusBar(tr("Paragraph analysis cancelled or the book changed."));
+        ShowMessageOnStatusBar(QObject::tr("The task was cancelled or the book changed. No files were updated."));
         return false;
     }
     for (int i = 0; i < batch.sources.size(); ++i) {
@@ -1526,7 +1526,7 @@ bool MainWindow::NormalizeAllBrParagraphs()
     ParagraphBatch<BuiltinPlugins::BrParagraphNormalizer> batch;
     if (!batch.prepare(this, book->GetFolderKeeper()->GetResourceTypeList<HTMLResource>(true), true)
         || m_Book != book) {
-        ShowMessageOnStatusBar(tr("Paragraph analysis cancelled or the book changed."));
+        ShowMessageOnStatusBar(QObject::tr("The task was cancelled or the book changed. No files were updated."));
         return false;
     }
     for (int i = 0; i < batch.sources.size(); ++i) {
@@ -1583,7 +1583,7 @@ bool MainWindow::NormalizeAllBrParagraphs()
 
     ShowMessageOnStatusBar(tr("Creating checkpoint before BR paragraph normalization..."));
     if (book != m_Book || !ParagraphSourcesMatch(batch.sources)) {
-        ShowMessageOnStatusBar(tr("The book changed during analysis. No paragraphs were updated."));
+        ShowMessageOnStatusBar(QObject::tr("The task was cancelled or the book changed. No files were updated."));
         return false;
     }
     if (!RepoCommit()) {
@@ -1598,7 +1598,7 @@ bool MainWindow::NormalizeAllBrParagraphs()
                                 tr("BR paragraph normalization: checkpoint saved before batch changes. Use Checkpoints to restore; batch resource writes are not available in Code View undo."));
 
     if (book != m_Book || !ParagraphSourcesMatch(batch.sources)) {
-        ShowMessageOnStatusBar(tr("The book changed before applying the results."));
+        ShowMessageOnStatusBar(QObject::tr("The task was cancelled or the book changed. No files were updated."));
         return false;
     }
     int changed = 0;
@@ -1684,7 +1684,7 @@ bool MainWindow::AnalyzeKfxParagraphs()
     ParagraphBatch<BuiltinPlugins::KfxParagraphNormalizer> batch;
     if (!batch.prepare(this, book->GetFolderKeeper()->GetResourceTypeList<HTMLResource>(true), false)
         || m_Book != book) {
-        ShowMessageOnStatusBar(tr("Paragraph analysis cancelled or the book changed."));
+        ShowMessageOnStatusBar(QObject::tr("The task was cancelled or the book changed. No files were updated."));
         return false;
     }
     for (int i = 0; i < batch.sources.size(); ++i) {
@@ -1852,7 +1852,7 @@ bool MainWindow::NormalizeAllKfxParagraphs()
     ParagraphBatch<BuiltinPlugins::KfxParagraphNormalizer> batch;
     if (!batch.prepare(this, book->GetFolderKeeper()->GetResourceTypeList<HTMLResource>(true), true)
         || m_Book != book) {
-        ShowMessageOnStatusBar(tr("Paragraph analysis cancelled or the book changed."));
+        ShowMessageOnStatusBar(QObject::tr("The task was cancelled or the book changed. No files were updated."));
         return false;
     }
     for (int i = 0; i < batch.sources.size(); ++i) {
@@ -1918,7 +1918,7 @@ bool MainWindow::NormalizeAllKfxParagraphs()
 
     ShowMessageOnStatusBar(tr("Creating checkpoint before KFX paragraph normalization..."));
     if (book != m_Book || !ParagraphSourcesMatch(batch.sources)) {
-        ShowMessageOnStatusBar(tr("The book changed during analysis. No paragraphs were updated."));
+        ShowMessageOnStatusBar(QObject::tr("The task was cancelled or the book changed. No files were updated."));
         return false;
     }
     if (!RepoCommit()) {
@@ -1933,7 +1933,7 @@ bool MainWindow::NormalizeAllKfxParagraphs()
                                 tr("KFX paragraph normalization: checkpoint saved before batch changes. Use Checkpoints to restore; batch resource writes are not available in Code View undo."));
 
     if (book != m_Book || !ParagraphSourcesMatch(batch.sources)) {
-        ShowMessageOnStatusBar(tr("The book changed before applying the results."));
+        ShowMessageOnStatusBar(QObject::tr("The task was cancelled or the book changed. No files were updated."));
         return false;
     }
     int changed = 0;
@@ -2022,7 +2022,7 @@ bool MainWindow::AnalyzeBookLiveParagraphs()
     ParagraphBatch<BuiltinPlugins::BookLiveParagraphNormalizer> batch;
     if (!batch.prepare(this, book->GetFolderKeeper()->GetResourceTypeList<HTMLResource>(true), false)
         || m_Book != book) {
-        ShowMessageOnStatusBar(tr("Paragraph analysis cancelled or the book changed."));
+        ShowMessageOnStatusBar(QObject::tr("The task was cancelled or the book changed. No files were updated."));
         return false;
     }
     for (int i = 0; i < batch.sources.size(); ++i) {
@@ -2191,7 +2191,7 @@ bool MainWindow::NormalizeAllBookLiveParagraphs()
     ParagraphBatch<BuiltinPlugins::BookLiveParagraphNormalizer> batch;
     if (!batch.prepare(this, book->GetFolderKeeper()->GetResourceTypeList<HTMLResource>(true), true)
         || m_Book != book) {
-        ShowMessageOnStatusBar(tr("Paragraph analysis cancelled or the book changed."));
+        ShowMessageOnStatusBar(QObject::tr("The task was cancelled or the book changed. No files were updated."));
         return false;
     }
     for (int i = 0; i < batch.sources.size(); ++i) {
@@ -2260,7 +2260,7 @@ bool MainWindow::NormalizeAllBookLiveParagraphs()
 
     ShowMessageOnStatusBar(tr("Creating checkpoint before BookLive paragraph normalization..."));
     if (book != m_Book || !ParagraphSourcesMatch(batch.sources)) {
-        ShowMessageOnStatusBar(tr("The book changed during analysis. No paragraphs were updated."));
+        ShowMessageOnStatusBar(QObject::tr("The task was cancelled or the book changed. No files were updated."));
         return false;
     }
     if (!RepoCommit()) {
@@ -2278,7 +2278,7 @@ bool MainWindow::NormalizeAllBookLiveParagraphs()
            "to restore; batch resource writes are not available in Code View undo."));
 
     if (book != m_Book || !ParagraphSourcesMatch(batch.sources)) {
-        ShowMessageOnStatusBar(tr("The book changed before applying the results."));
+        ShowMessageOnStatusBar(QObject::tr("The task was cancelled or the book changed. No files were updated."));
         return false;
     }
     int changed = 0;
