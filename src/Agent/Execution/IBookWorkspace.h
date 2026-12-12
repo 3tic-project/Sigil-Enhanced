@@ -53,6 +53,7 @@ public:
 
     virtual QString bookSessionId() const = 0;
     virtual quint64 revision() const = 0;
+    virtual QJsonObject activeEditor() const { return {}; }
     virtual QJsonObject summary() const = 0;
     virtual QJsonArray resources() const = 0;
     virtual QJsonArray spine() const = 0;

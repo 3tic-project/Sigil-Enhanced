@@ -40,6 +40,8 @@ public:
 
     QString bookSessionId() const override;
     quint64 revision() const override;
+    void setActiveEditorProvider(std::function<QJsonObject()> provider) { m_editor = std::move(provider); }
+    QJsonObject activeEditor() const override { return m_editor ? invokeJson(m_editor) : QJsonObject(); }
     QJsonObject summary() const override;
     QJsonArray resources() const override;
     QJsonArray spine() const override;
@@ -101,6 +103,7 @@ public:
     quint64 resourceRevision(const QString &resource_id) const override;
 
 private:
+    std::function<QJsonObject()> m_editor;
     struct TrackedResource {
         QString lastText;
         quint64 revision = 1;

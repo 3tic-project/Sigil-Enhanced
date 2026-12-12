@@ -388,6 +388,7 @@ OpenAIProviderConfig AgentSettings::providerConfig() const
     config.baseUrl = chatCompletionsUrl(kind, baseUrl());
     config.apiKey = apiKey();
     config.model = model();
+    config.contextLength = modelContextLength();
     config.thinking = thinkingEnabled();
     config.requestUsage = tokenUsageEnabled();
     config.firstTokenTimeoutMs = firstTokenTimeoutSeconds() * 1000;
@@ -405,6 +406,7 @@ OpenAIProviderConfig AgentSettings::providerConfig() const
             const CatalogResult cached = AgentModelCatalog::fromCacheJson(catalog.object());
             for (const CatalogModel &entry : cached.models) {
                 if (entry.id != config.model) continue;
+                if (entry.contextLength > 0) config.contextLength = entry.contextLength;
                 config.supportedReasoningEfforts = entry.supportedReasoningEfforts;
                 config.defaultReasoningEffort = entry.defaultReasoningEffort;
                 config.reasoningEffortSelectable = entry.reasoningEffortSelectable;
@@ -469,6 +471,7 @@ OpenAIProviderConfig AgentSettings::translationProviderConfig() const
     for (const auto &entry : AgentModelCatalog::fromCacheJson(cached.object()).models) {
         if (entry.id == config.model) { selected = entry; break; }
     }
+    if (config.model != model() || selected.contextLength > 0) config.contextLength = selected.contextLength;
     // A different translator must not inherit the main model's disabled
     // protocol (e.g. OpenRouter chat model -> reasoning translator).
     if (config.model != model() || selected.reasoning)

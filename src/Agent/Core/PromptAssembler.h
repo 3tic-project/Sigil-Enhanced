@@ -26,8 +26,7 @@ class PromptAssembler
 {
 public:
     QString systemPrompt(AgentMode mode, int runToolCallCeiling = -1) const;
-    QString contextBlock(IBookWorkspace *workspace, const QStringList &handles,
-                         const AgentSession *session = nullptr) const;
+    QString contextBlock(IBookWorkspace *workspace, const QStringList &handles) const;
     ModelRequest build(const AgentSession &session,
                        IBookWorkspace *workspace,
                        const ToolRegistry &tools,

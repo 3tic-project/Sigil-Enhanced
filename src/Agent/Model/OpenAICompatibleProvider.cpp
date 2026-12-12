@@ -103,6 +103,7 @@ ModelCapabilities OpenAICompatibleProvider::capabilities() const
     ModelCapabilities caps;
     caps.reasoning = m_config.reasoningProtocol != ReasoningProtocol::None;
     caps.toolCalling = true;
+    if (m_config.contextLength > 0) caps.maxContextTokens = m_config.contextLength;
     return caps;
 }
 

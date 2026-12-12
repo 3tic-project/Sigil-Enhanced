@@ -64,6 +64,15 @@ int main()
         { QStringLiteral("text"), QStringLiteral("排版这本书") }
     });
     PromptAssembler prompts;
+    struct FocusBook : MemoryBookWorkspace {
+        QJsonObject activeEditor() const override { return {{"cursor_line", 17}, {"excerpt", "active paragraph"}}; }
+    } focused;
+    const auto implicit = prompts.build(session, &focused, registry, AgentMode::Ask, "mock", false, {}, {});
+    const auto explicitSelection = prompts.build(session, &focused, registry, AgentMode::Ask, "mock", false, {}, {"chapter:3-8"});
+    Require(implicit.messages.last().content.contains("active paragraph")
+            && !implicit.messages.at(1).content.contains("active paragraph")
+            && !explicitSelection.messages.last().content.contains("active paragraph"),
+            "active editor must only appear in the tail without an explicit selection");
     const ModelRequest first = prompts.build(
         session, &book, registry, AgentMode::Auto, QStringLiteral("deepseek-flash"),
         true, QStringLiteral("high"), QStringList(), 0, &policy, 512, 512);

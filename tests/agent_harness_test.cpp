@@ -352,8 +352,11 @@ int main(int argc, char **argv)
                     value),
                 "session context memory fixture must fit storage bounds");
     }
-    const QString bounded_session_context = PromptAssembler().contextBlock(
-        &selected_files_book, QStringList(), &bounded_context_session);
+    const auto contextRequest = PromptAssembler().build(bounded_context_session,
+        &selected_files_book, ToolRegistry(), AgentMode::Ask, "mock", false, {}, {});
+    Require(!contextRequest.messages.at(1).content.contains("session-task-["),
+            "mutable session state leaked into the pinned map");
+    const QString bounded_session_context = contextRequest.messages.last().content;
     Require(bounded_session_context.count(QStringLiteral("session-task-[")) == 8
                 && !bounded_session_context.contains(QStringLiteral("session-task-[0]"))
                 && bounded_session_context.contains(QStringLiteral("session-task-[24]"))

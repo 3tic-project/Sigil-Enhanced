@@ -62,7 +62,9 @@ int main(int argc, char *argv[])
     config.baseUrl = QStringLiteral("http://127.0.0.1:%1/chat/completions").arg(server.serverPort());
     config.apiKey = QStringLiteral("sk-test-not-a-secret");
     config.model = QStringLiteral("mock");
+    config.contextLength = 65536;
     SigilAgent::OpenAICompatibleProvider provider(config);
+    Require(provider.capabilities().maxContextTokens == 65536, "provider ignored the selected context window");
 
     SigilAgent::AgentCancellation cancellation;
     CancelSink sink(&cancellation);

@@ -6630,6 +6630,26 @@ void MainWindow::CreateAgentDock()
     m_AgentWorkspace = std::make_unique<SigilAgent::SigilBookWorkspace>();
     m_AgentWorkspace->setBook(m_Book);
     m_AgentWorkspace->setPluginSessionManager(m_PluginSessionManager);
+    m_AgentWorkspace->setActiveEditorProvider([this]() -> QJsonObject {
+        auto *tab = GetCurrentContentTab();
+        if (!tab || tab->GetResourceWasDeleted()) return {};
+        auto *resource = qobject_cast<TextResource *>(tab->GetLoadedResource());
+        const int cursor = tab->GetCursorPosition();
+        if (!resource || cursor < 0 || tab->GetCursorLine() < 1
+            || m_Book->GetFolderKeeper()->GetResourceByIdentifier(resource->GetIdentifier()) != resource) return {};
+        const QString text = resource->GetText();
+        if (cursor > text.size()) return {};
+        int start = cursor, end = cursor;
+        for (int lines = 0; start > 0 && cursor - start < 400; --start)
+            if (text.at(start - 1) == '\n' && ++lines > 10) break;
+        for (int lines = 0; end < text.size() && end - cursor < 400; ++end)
+            if (text.at(end) == '\n' && ++lines > 10) break;
+        if (start < text.size() && text.at(start).isLowSurrogate()) ++start;
+        if (end < text.size() && text.at(end).isLowSurrogate()) --end;
+        return {{"active_resource_id", resource->GetIdentifier().left(256)},
+                {"active_book_path", resource->GetRelativePath().left(256)},
+                {"cursor_line", tab->GetCursorLine()}, {"excerpt", text.mid(start, end - start)}};
+    });
     m_AgentController = std::make_unique<SigilAgent::AgentController>();
     m_AgentController->setWorkspace(m_AgentWorkspace.get());
     m_AgentController->setInteractiveToolsEnabled(true);

@@ -39,6 +39,7 @@ struct OpenAIProviderConfig {
     QString defaultReasoningEffort;
     bool reasoningEffortSelectable = true;
     int firstTokenTimeoutMs = DEFAULT_FIRST_TOKEN_TIMEOUT_MS;
+    qint64 contextLength = 0;
 };
 
 class OpenAICompatibleProvider : public IModelProvider
