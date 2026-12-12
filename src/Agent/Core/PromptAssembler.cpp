@@ -453,23 +453,26 @@ ModelRequest PromptAssembler::build(const AgentSession &session,
     }
     const auto events = session.events();
     const auto skills = loadAgentSkills();
-    QStringList recent, loaded;
-    // Bounded continuation across short follow-ups. A new explicit topic wins.
+    QStringList loaded;
+    AgentSkillSelection selected;
+    int userTurns = 0;
+    // Stop at the most recent explicit topic so short follow-ups cannot
+    // revive tools from an unrelated earlier task.
     for (auto it = events.crbegin(); it != events.crend(); ++it) {
-        if (it->type == AgentEventType::UserMessage) {
-            recent.append(it->payload.value("text").toString());
-            if (!progressive || recent.size() == 3) break;
-        } else if (progressive && it->type == AgentEventType::ToolCompleted) {
+        if (progressive && it->type == AgentEventType::ToolCompleted) {
             const auto data = it->payload.value("data").toObject();
             if (it->payload.value("name") == "tools.enable_group") active.append(data.value("group").toString());
             if (it->payload.value("name") == "skill.load") loaded.append(data.value("skill").toString());
         }
-    }
-    auto selected = selectAgentSkills(skills, recent.value(0), workspace, available_tools);
-    if (progressive) {
-        const auto latest = recent.value(0).toLower();
+        if (it->type != AgentEventType::UserMessage) continue;
+        ++userTurns;
+        const auto text = it->payload.value("text").toString();
+        selected = selectAgentSkills(skills, text, workspace, available_tools);
+        if (!progressive) break;
+        const auto latest = text.toLower();
+        const auto requested = active.size();
         const auto match = [&](const QString &pattern, const QString &group) {
-            if (latest.contains(QRegularExpression(pattern))) active.append(group);
+            if (catalog.contains(group) && latest.contains(QRegularExpression(pattern))) active.append(group);
         };
         match("校对|校對|纠错|proofread|/proof", "proof");
         match("目录|目錄|\\btoc\\b", "toc");
@@ -479,10 +482,10 @@ ModelRequest PromptAssembler::build(const AgentSession &session,
         match("插件|plugin", "plugin");
         match("预检|預檢|preflight", "preflight");
         match("段落|paragraph", "paragraphs");
-        if (selected.bodies.isEmpty() && active.isEmpty() && loaded.isEmpty()) {
-            for (int i = 1; i < recent.size() && selected.bodies.isEmpty(); ++i)
-                selected = selectAgentSkills(skills, recent.at(i), workspace, available_tools);
-        }
+        if (!selected.bodies.isEmpty() || active.size() != requested || userTurns == 3) break;
+    }
+    if (!userTurns) selected = selectAgentSkills(skills, {}, workspace, available_tools);
+    if (progressive) {
         for (auto decision : selected.decisions) {
             const QString name = decision.toObject().value("name").toString();
             for (const auto &skill : selected.availableSkills) {
@@ -498,7 +501,7 @@ ModelRequest PromptAssembler::build(const AgentSession &session,
                 for (const auto &tool : skill.toolNames + skill.requiredCapabilities) active.append(groupFor(tool));
             }
         }
-        active.removeAll(QString());
+        active.removeIf([&](const QString &name) { return !catalog.contains(name); });
         active.removeDuplicates();
     } else active = {"all"};
     QJsonArray deferred;

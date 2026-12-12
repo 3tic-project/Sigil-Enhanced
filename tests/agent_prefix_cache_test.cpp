@@ -337,6 +337,14 @@ int main()
     routedRunner.runTurn("continue");
     Require(steps.last().messages.first().content.contains("# Skill: release-preflight"),
             "loaded skill lost across a short follow-up");
+    routedRunner.runTurn("check CSS");
+    Require(!steps.last().messages.first().content.contains("# Skill: release-preflight")
+            && !QJsonDocument(steps.last().tools).toJson().contains("proof_audit"),
+            "previous activations persisted after a topic switch");
+    routedRunner.runTurn("continue");
+    Require(!steps.last().messages.first().content.contains("# Skill: release-preflight")
+            && QJsonDocument(steps.last().tools).toJson().contains("style_stylesheets"),
+            "follow-up must stay with the most recent domain");
     routed.clear();
     routedRunner.runTurn("hello");
     Require(!steps.last().messages.first().content.contains("# Skill: release-preflight"),
