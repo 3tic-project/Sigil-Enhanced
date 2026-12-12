@@ -754,6 +754,7 @@ stdout、stderr 和宿主终态。
 | `plugin.fs.patch` / `plugin.fs.rename` / `plugin.fs.delete` | 在临时工程内唯一精确替换、移动到空闲路径或删除文件。每次成功修改递增 revision。读取支持从 1 开始的闭区间行号，按 JSON 字节预算分页，续页改用 next_offset_utf16 并保留 end_line |
 | `plugin.api.search` / `plugin.api.read` | 查询随应用附带的 v1、v2、OpenRPC 和 Python 库资料 |
 | `plugin.env.probe` | 通过当前配置的 Live Python 查询版本和模块可发现性 |
+| `plugin.check` | 检查清单、Python 语法及 run 入口，列出疑似旧 API 调用位置。最多 256 个 Python 文件、合计 4 MiB，不导入工程代码。依赖可用性另用 `plugin.env.probe` 检查 |
 | `plugin.test.run` | 构建并通过真实 Live launcher 运行同一个候选 ZIP，读取当前 EPUB 的内存内容 |
 | `plugin.package.build` / `plugin.release.inspect` | 构建 ZIP 或核对 ZIP、源摘要和已有运行证据 |
 | `plugin.install` / `plugin.update` | 按用户目标安装或升级。升级对照当前安装摘要 |

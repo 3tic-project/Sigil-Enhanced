@@ -13,6 +13,7 @@
 #include "PluginAPI/PluginSessionManager.h"
 #include "PluginEngineering/PluginProject.h"
 
+#include <algorithm>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -121,7 +122,9 @@ PluginEngineering::Result searchReferences(const QJsonObject &args)
     const QString document = args.value("document").toString();
     if (query.size() > 160) return {"INVALID_ARGUMENT", "The query is too long.", {}};
     const int offset = args.value("offset").toInt();
-    int matched = 0;
+    struct Match { int score; QJsonObject item; };
+    QList<Match> matches;
+    const auto words = query.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
     QJsonArray items;
     bool found = false;
     for (const auto &reference : References) {
@@ -138,12 +141,24 @@ PluginEngineering::Result searchReferences(const QJsonObject &args)
         for (qsizetype line = 0; line < lines.size(); ++line) {
             const QString &text = lines.at(line);
             if (text.startsWith(QLatin1Char('#'))) heading = text.left(160);
-            if (!text.contains(query, Qt::CaseInsensitive)) continue;
-            if (matched++ < offset || items.size() >= 10) continue;
-            items.append(QJsonObject{{"document", id}, {"line", line + 1}, {"heading", heading}, {"excerpt", text.left(320)}});
+            int score = text.contains(query, Qt::CaseInsensitive) ? 20 : 0;
+            bool any = false, all = true;
+            for (const auto &word : words) {
+                if (text.contains(word, Qt::CaseInsensitive)) { score += 3; any = true; }
+                else if (!heading.contains(word, Qt::CaseInsensitive)) { all = false; break; }
+            }
+            if (!any || !all) continue;
+            if (text.startsWith('#')) score += 4;
+            if (text.contains('(') || text.contains('`')) score += 2;
+            matches.append({score, {{"document", id}, {"line", line + 1}, {"heading", heading}, {"excerpt", text.left(320)}}});
         }
     }
     if (!found) return {"REFERENCE_NOT_FOUND", "Choose a bundled documentation ID.", {}};
+    std::stable_sort(matches.begin(), matches.end(), [](const Match &left, const Match &right) {
+        return left.score > right.score;
+    });
+    const auto matched = matches.size();
+    for (qsizetype i = offset; i < matched && items.size() < 10; ++i) items.append(matches.at(i).item);
     QJsonObject data{{"items", items}, {"query", query}};
     if (!query.isEmpty()) {
         data.insert("total_matches", matched);
@@ -186,6 +201,71 @@ print(json.dumps(out))
     data.insert("plugin_run_id", result.data.value("plugin_run_id"));
     data.insert("probe", QStringLiteral("discoverability"));
     return {{}, {}, data};
+}
+
+PluginEngineering::Result checkProject(SigilBookWorkspace *workspace, const QJsonObject &args)
+{
+    const auto project = workspace->pluginProjects().describe(args.value("project_id").toString());
+    if (!project.ok()) return project;
+    const QString root = project.data.value("source_directory").toString();
+    const auto manifest = PluginEngineering::readManifest(root);
+    if (!manifest.result.ok()) return manifest.result;
+    const auto tree = PluginEngineering::readTree(root, PluginEngineering::TreeKind::InstalledCode);
+    if (!tree.result.ok()) return tree.result;
+    QJsonArray sources;
+    qint64 total = 0;
+    for (const auto &entry : tree.files) {
+        if (!entry.relativePath.endsWith(".py")) continue;
+        total += entry.size;
+        if (total > 4 * 1024 * 1024 || sources.size() >= 256)
+            return {"CHECK_LIMIT", "Static check supports 256 Python files and 4 MiB of source.", {}};
+        sources.append(QJsonArray{entry.relativePath, entry.fullPath});
+    }
+    // Pass only the validated inventory. Never import or run project code.
+    const QString payload = QString::fromLatin1(QJsonDocument(sources).toJson(QJsonDocument::Compact).toBase64());
+    const auto script = QStringLiteral(R"PY(
+import ast, base64, json
+files = json.loads(base64.b64decode("%1"))
+issues = []
+migration = []
+for path, absolute in files:
+    try:
+        with open(absolute, "rb") as f:
+            source = f.read(4194305)
+        if len(source) > 4194304:
+            raise ValueError("file exceeds check limit")
+        tree = ast.parse(source, filename=path)
+        compile(tree, path, 'exec')
+        if path == "plugin.py":
+            entries = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "run"]
+            if not entries:
+                issues.append([path, 0, "Expected a synchronous run(plugin) or run(container)"])
+            else:
+                node = entries[-1]
+                a = node.args
+                positional = len(a.posonlyargs) + len(a.args)
+                if (not positional and not a.vararg) or positional - len(a.defaults) > 1 or None in a.kw_defaults:
+                    issues.append([path, node.lineno, "run must accept one positional argument"])
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ("readfile", "writefile", "manifest_iter"):
+                if len(migration) < 8:
+                    migration.append([path[:120], n.lineno, n.func.attr])
+    except (SyntaxError, ValueError, OSError, RecursionError) as exc:
+        issues.append([path[:120], getattr(exc, "lineno", 0), str(exc)[:160]])
+    if len(issues) >= 5:
+        break
+print(json.dumps({"issues": issues, "legacy_calls": migration}, ensure_ascii=False))
+)PY").arg(payload);
+    const auto result = workspace->runLivePython(script, 10000, "read");
+    if (!result.ok) return {result.code, result.message, result.data};
+    auto report = QJsonDocument::fromJson(result.data.value("stdout").toString().toUtf8()).object();
+    if (!report.value("issues").isArray()) return {"CHECK_FAILED", "No complete static report.", {}};
+    report["revision"] = project.data.value("revision");
+    report["runtime"] = project.data.value("runtime");
+    report["inventory_digest"] = tree.digest;
+    if (!report.value("issues").toArray().isEmpty())
+        return {"PLUGIN_CHECK_FAILED", "Resolve Python syntax or entry point issues before testing.", report};
+    return {{}, {}, report};
 }
 
 QString boundedPreview(const QString &text, int maximum)
@@ -376,6 +456,9 @@ void registerPluginDeploymentTools(ToolRegistry *registry, SigilBookWorkspace *w
                         args.value("path").toString(), args.value("destination").toString(), args.value("expected_revision").toInteger());
                 });
         }
+        add("plugin.check", "Validate manifest and Python syntax and check the run entry without importing the candidate. Reports [path, line, message] and possible legacy calls.",
+            {{"project_id", String}}, {"project_id"}, ToolRisk::Read,
+            [workspace](const QJsonObject &args) { return checkProject(workspace, args); });
         add("plugin.test.run",
             "Build and run the exact candidate using the Live v2 launcher against the current in-memory Book. Default readonly. mode sandbox_copy tests text transactions on isolated copies with XML checks. No structural changes, package edits or interactive presentation. Python itself is not sandboxed.",
             {{"project_id", String}, {"mode", String}, {"timeout_ms", Integer}, {"expected_source_digest", String}},

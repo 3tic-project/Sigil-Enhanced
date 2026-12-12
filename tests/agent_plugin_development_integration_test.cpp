@@ -121,6 +121,8 @@ int main(int argc, char **argv)
         };
         const auto reference = checked(execute("plugin.api.search", {{"query", "read_many"}, {"document", "live-v2"}}));
         require(reference.value("total_matches").toInt() > 0, "Could not find SDK methods in bundled docs");
+        require(checked(execute("plugin.api.search", {{"query", "resource read_many"}, {"document", "live-v2"}}))
+                    .value("total_matches").toInt() > 0, "Multi-word API lookup failed");
         const auto legacy = checked(execute("plugin.api.read", {{"document", "legacy-v1"}, {"line", 34}, {"limit", 20}}));
         require(!legacy.value("text").toString().isEmpty(), "Legacy reference is not bundled");
         const auto library = checked(execute("plugin.api.search", {{"query", "PySide6"}, {"document", "python"}}));
@@ -259,6 +261,14 @@ def run(plugin):
         require(!crash.ok && crash.data.value("stderr").toString().contains("tail-marker")
                 && crash.data.value("traceback_summary").toObject().value("line") == 4,
                 "Long stderr lost its final traceback");
+        const QJsonObject checkArgs{{"project_id", sandboxId}};
+        replaceCandidate("raise AssertionError('must never import')\ndef run(bk):\n    bk.readfile('id')\n", 4);
+        const auto precheck = checked(execute("plugin.check", checkArgs));
+        require(precheck.value("legacy_calls").toArray().size() == 1, "Missing legacy call");
+        replaceCandidate("def run(a, b):\n    pass\n", 5);
+        require(execute("plugin.check", checkArgs).code == "PLUGIN_CHECK_FAILED", "Bad signature passed");
+        replaceCandidate("def run(:\n", 6);
+        require(execute("plugin.check", checkArgs).code == "PLUGIN_CHECK_FAILED", "Syntax error passed");
         checked(write("plugin.py", "import time\ndef run(plugin):\n    time.sleep(15)\n", 3));
         const auto timedOut = execute("plugin.test.run", {{"project_id", id}, {"timeout_ms", 1000}});
         require(timedOut.code == "PLUGIN_TEST_FAILED" && timedOut.message.contains("timed out")

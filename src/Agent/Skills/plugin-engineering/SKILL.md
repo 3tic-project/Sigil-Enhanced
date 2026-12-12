@@ -4,7 +4,7 @@ version: 1
 description: Create, update and test Sigil plugins for the open Book. Use for 编写插件, 插件 API, 插件升级, and plugin development.
 triggers: [插件, 外掛, plugin, plugins, live v2, legacy v1]
 requires_capabilities: [plugin.api.search, plugin.project.create, plugin.fs.write, plugin.package.build, plugin.test.run]
-allowed-tools: [plugin.api.search, plugin.api.read, plugin.env.probe, plugin.project.create, plugin.project.list, plugin.project.import, plugin.fs.list, plugin.fs.read, plugin.fs.write, plugin.fs.patch, plugin.fs.rename, plugin.fs.delete, plugin.test.run, plugin.package.build, plugin.release.inspect, plugin.install, plugin.update, plugin.version.list]
+allowed-tools: [plugin.api.search, plugin.api.read, plugin.env.probe, plugin.project.create, plugin.project.list, plugin.project.import, plugin.fs.list, plugin.fs.read, plugin.fs.write, plugin.fs.patch, plugin.fs.rename, plugin.fs.delete, plugin.check, plugin.test.run, plugin.package.build, plugin.release.inspect, plugin.install, plugin.update, plugin.version.list]
 requires_book: true
 metadata:
   sigil.category: "plugin"
@@ -30,7 +30,8 @@ metadata:
    Keep reporting logic independent of dialogs. A read-only task can use
    `plugin.book.text_resources()` and `read_text(resource)["text"]`; do not
    guess SDK attributes or change the EPUB just to verify a plugin.
-4. Run `plugin.test.run` for a Live v2 edit or validation candidate with a
+4. Run `plugin.check` first for manifest, syntax, entry point and possible
+   legacy calls. Use `plugin.env.probe` for dependencies. Run `plugin.test.run` for a Live v2 edit or validation candidate with a
    read-only smoke path. The tool builds the archive and runs that candidate
    through the real launcher on the current Book. It records the source digest
    and run ID and skips interactive UI. For text transactions on existing
