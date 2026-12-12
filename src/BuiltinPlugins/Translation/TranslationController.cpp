@@ -82,6 +82,8 @@ void TranslationController::reset()
 {
     m_cancel->store(true); ++m_token;
     m_cancel = std::make_shared<std::atomic_bool>(false);
+    m_samples.clear();
+    m_dryRun = m_reviewFlagged = false;
     m_progressLock.reset();
     m_recoveryFile.clear();
     m_resumable = m_resuming = m_aggregated = false;
@@ -323,6 +325,8 @@ QList<BatchText> TranslationController::texts(const QString &phase) const
         if (phase == QLatin1String("translate") && !m_retranslate && !unit.paragraph.translation.isEmpty()
             && !(m_retryFailedOnly && unit.stageErrors.contains("translate"))) continue;
         if (phase == QLatin1String("review") && unit.paragraph.translation.isEmpty()) continue;
+        if (phase == "review" && m_reviewFlagged
+            && qualityFlags(unit.paragraph.text, unit.paragraph.translation, m_language, m_terms).isEmpty()) continue;
         if (phase == QLatin1String("review") && !m_focusTerms.isEmpty()) {
             if (matchingTerms(focus, unit.paragraph.text).isEmpty()) continue;
         }
@@ -347,6 +351,17 @@ TranslationController::Result TranslationController::run(const QJsonObject &args
     }
     if (args.contains("only_paragraphs") && selected.isEmpty()) return Result::error("INVALID_RANGE", tr("Select at least one prepared paragraph"));
     QStringList stages = requestedStages;
+    const bool dryRun = args.value("dry_run").toBool();
+    if (dryRun) {
+        if ((!stages.isEmpty() && stages != QStringList{"translate"}) || args.value("persist").toBool()
+            || args.value("resume").toBool() || selected.size() > 10)
+            return Result::error("INVALID_SAMPLE", tr("Preview supports translation only and up to ten paragraphs"));
+        stages = {"translate"};
+        if (selected.isEmpty()) {
+            for (int i = 0; i < m_units.size() && selected.size() < 10; ++i)
+                if (m_units.at(i).resource == m_units.first().resource) selected.insert(i);
+        }
+    }
     if (stages.isEmpty()) stages = {"scan", "aggregate", "translate", "review", "format"};
     const QSet<QString> allowed {"scan", "aggregate", "translate", "review", "format"};
     for (const auto &stage : stages) if (!allowed.contains(stage)) return Result::error("INVALID_STAGE", tr("Unknown translation stage"));
@@ -379,9 +394,12 @@ TranslationController::Result TranslationController::run(const QJsonObject &args
         }
     }
     if (args.contains("persist") && !args.value("persist").toBool() && !resume) m_progressLock.reset();
+    if (!dryRun || !args.value("retry_failed_only").toBool()) m_samples.clear();
+    m_dryRun = dryRun;
+    m_reviewFlagged = args.value("review_flagged_only").toBool();
     m_resuming = resume;
     m_stages = stages;
-    m_retranslate = args.value(QStringLiteral("retranslate")).toBool();
+    m_retranslate = dryRun || args.value(QStringLiteral("retranslate")).toBool();
     const bool retryOnly = args.value("retry_failed_only").toBool();
     m_configuredConcurrency = qBound(1, configuration.concurrency, 8);
     m_concurrencySuccessStreak = 0;
@@ -399,7 +417,7 @@ TranslationController::Result TranslationController::run(const QJsonObject &args
         resume ? m_plan.value("preset").toString("preserve") : m_wholeBook && m_onlyParagraphs.isEmpty() ? QStringLiteral("chinese") : QStringLiteral("preserve"));
     m_plan[QStringLiteral("stages")] = QJsonArray::fromStringList(m_stages);
     m_cancel = std::make_shared<std::atomic_bool>(false); ++m_token;
-    if (m_progressLock && !saveProgress())
+    if (!m_dryRun && m_progressLock && !saveProgress())
         return Result::error("PROGRESS_WRITE_FAILED", tr("Cannot persist translation progress"));
     m_phase.clear();
     m_stage = -1; m_active = 0; m_queue.clear(); m_errors = m_prepareErrors; m_state = "running"; m_advancePending = false;
@@ -717,7 +735,7 @@ void TranslationController::accept(Work work, ParsedBatch parsed)
             }
         }
     }
-    saveProgress();
+    if (!m_dryRun) saveProgress();
     if (parsed.missing.isEmpty()) {
         m_cache.insert(work.cacheKey, new ParsedBatch(parsed));
         --m_active;
@@ -869,6 +887,11 @@ TranslationController::Result TranslationController::apply(const Work &work, con
                 completeTexts.insert(item.paragraph, assembly.results.join(QString()));
         } else if (parsed.texts.contains(i)) completeTexts.insert(item.paragraph, parsed.texts.value(i));
     }
+    if (m_dryRun) {
+        for (auto it = completeTexts.cbegin(); it != completeTexts.cend(); ++it)
+            m_samples.insert(it.key(), it.value());
+        return Result::success({});
+    }
     for (auto it = completeTexts.begin(); it != completeTexts.end(); ++it) {
         const int global = it.key();
         const auto &unit = m_units.at(global);
@@ -944,7 +967,7 @@ TranslationController::Result TranslationController::control(const QJsonObject &
             if (!m_onlyParagraphs.isEmpty() && !m_onlyParagraphs.contains(i)) continue;
             const auto &unit = m_units.at(i);
             const bool needsScan = m_stages.contains("scan") && !unit.scanned;
-            const bool needsTranslate = m_stages.contains("translate")
+            const bool needsTranslate = m_dryRun ? !m_samples.contains(i) : m_stages.contains("translate")
                 && (unit.paragraph.translation.isEmpty() || unit.stageErrors.contains("translate"));
             const bool needsReview = m_stages.contains("review") && !unit.reviewed && !unit.paragraph.translation.isEmpty();
             if (needsScan || needsTranslate || needsReview) selected.append(i);
@@ -958,6 +981,8 @@ TranslationController::Result TranslationController::control(const QJsonObject &
         if (stages.isEmpty()) return Result::success(status());
         QJsonObject options {{"stages", stages}, {"retry_failed_only", true}, {"preset", m_plan.value("preset")}};
         if (!selected.isEmpty()) options["only_paragraphs"] = selected;
+        options["dry_run"] = m_dryRun;
+        options["review_flagged_only"] = m_reviewFlagged;
         return run(options);
     }
     return Result::error("INVALID_ACTION", tr("Unknown/unavailable translation action"));
@@ -1171,17 +1196,38 @@ QJsonObject TranslationController::status(const QJsonObject &args) const
         {"input_tokens", m_inputTokens}, {"output_tokens", m_outputTokens}, {"cached_input_tokens", m_cachedTokens},
         {"unknown_usage_requests", m_unknownUsage}, {"problems", problems}, {"messages", QJsonArray::fromStringList(m_errors)},
         {"epub_saved_by_translation", false}};
+    if (m_dryRun) {
+        result["dry_run"] = true;
+        result["sample_count"] = m_samples.size();
+        result["phase_completed"] = m_samples.size();
+        QJsonArray samples;
+        auto indexes = m_samples.keys();
+        std::sort(indexes.begin(), indexes.end());
+        for (int i : indexes) {
+            const auto &paragraph = m_units.at(i).paragraph;
+            samples.append(QJsonObject{{"index", i}, {"source", paragraph.text.left(80)},
+                {"translation", m_samples.value(i).left(80)}});
+        }
+        result["samples"] = samples;
+    }
     result["resumable_session"] = m_resumable;
     result["persisting"] = bool(m_progressLock);
     qint64 wait = 0;
     for (const auto &work : m_queue) wait = qMax(wait, work.readyAt - QDateTime::currentMSecsSinceEpoch());
     result["retry_wait_ms"] = qMax<qint64>(0, wait);
-    if (args.value("include_paragraphs").toBool()) {
+    const bool qa = args.value("include_qa").toBool();
+    if (qa || args.value("include_paragraphs").toBool()) {
         QJsonArray rows;
         const int offset = qMax(0, args.value("offset").toInt());
         const int limit = qBound(1, args.value("limit").toInt(20), 100);
-        for (int i = offset; i < qMin(offset + limit, int(m_units.size())); ++i) {
+        for (int i = offset; i < qMin<qint64>(qint64(offset) + limit, m_units.size()); ++i) {
             const auto &unit = m_units.at(i);
+            if (qa) {
+                rows.append(QJsonObject{{"index", i}, {"line", unit.paragraph.line}, {"book_path", unit.path},
+                    {"flags", QJsonArray::fromStringList(qualityFlags(unit.paragraph.text,
+                        unit.paragraph.translation, m_language, m_terms))}});
+                continue;
+            }
             rows.append(QJsonObject {{"index", i}, {"resource_id", unit.resource}, {"line", unit.paragraph.line},
                 {"source_excerpt", unit.paragraph.text.left(200)}, {"translated", !unit.paragraph.translation.isEmpty()}, {"reviewed", unit.reviewed}});
         }

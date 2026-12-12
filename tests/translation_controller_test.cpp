@@ -179,6 +179,23 @@ int main(int argc, char **argv)
         require(restored.run({{"resume", true}}).code == "INVALID_PROGRESS", "corrupt recovery must fail closed");
         require(restored.control({{"action", "forget_progress"}}).ok && !snapshot.exists(), "forget snapshot");
     }
+    {
+        auto sample = makeBook(12);
+        const auto before = sample.resourceText("chapter");
+        TranslationController preview;
+        preview.setWorkspace(&sample);
+        preview.setConfigurationProvider(configuration);
+        preview.setCompletion([](const auto &, const auto &request, const auto &) { return reply(request); });
+        require(preview.prepare().ok && preview.run({{"dry_run", true}}).ok
+            && waitFor([&] { return !preview.running(); }), "sample completion");
+        require(preview.status().value("sample_count") == 10 && preview.status().value("written") == 0
+                && sample.resourceText("chapter") == before && !sample.hasOpenTransaction(), "preview changed the book");
+        require(preview.status({{"include_qa", true}}).value("items").toArray().first().toObject()
+                .value("flags").toArray().contains("missing"), "preview counted as written in QA");
+        require(!preview.run({{"dry_run", true}, {"stages", QJsonArray{"format"}}}).ok, "preview allowed formatting");
+        require(preview.run({{"stages", QJsonArray{"translate"}}}).ok && waitFor([&] { return !preview.running(); })
+                && preview.status().value("translated") == 12, "normal run after preview");
+    }
     auto book = makeBook(300);
     TranslationController controller;
     controller.setWorkspace(&book); controller.setMiscFolder("OPS/Misc");

@@ -40,6 +40,8 @@ QJsonArray unifyAliases(const QJsonArray &terms);
 QList<QList<QJsonObject>> relatedTermGroups(const QJsonArray &terms, int maximum = 120);
 QList<BatchText> splitParagraph(const BatchText &item, int maximumCharacters, bool pair = false);
 QJsonArray matchingTerms(const QJsonArray &terms, const QString &text);
+QStringList qualityFlags(const QString &source, const QString &translation,
+                         const QString &language, const QJsonArray &terms);
 QString systemPrompt(const QString &phase, const QString &language, const QString &style);
 QJsonObject batchPayload(const QString &phase, const QList<BatchText> &items,
                          const QJsonArray &terms, const QString &memory,

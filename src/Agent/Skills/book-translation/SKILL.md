@@ -33,8 +33,12 @@ generate XHTML, or issue a patch per paragraph.
    typed plan object and memory string fields for the other context kinds.
    Do not repeatedly send a JSON string if a typed parameter is available.
 3. Call translation.run. The default workflow scans ALL source batches, merges
-   terms/short memory, translates, reviews and formats. For a short sample use
-   stages:[translate], preset:preserve; do not scan/reformat the whole book.
+   terms/short memory, translates, reviews and formats. For a preview use
+   dry_run:true alone. Report samples from the completion notice, with no
+   Book write. For a requested written sample use stages:[translate] and
+   preset:preserve on a bounded selection. Use status(include_qa:true)
+   for local warnings. Only use review_flagged_only:true for a selective
+   review, never when the user requested a full review.
    For a complete whole-book request, omitting stages is the recommended default.
    User-directed workflows are flexible: scan only, scan+aggregate, translate only,
    review only, format only, or another explicit ordered combination. Do not add

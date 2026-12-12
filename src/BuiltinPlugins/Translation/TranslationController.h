@@ -158,6 +158,9 @@ private:
     bool m_resumable = false;
     bool m_resuming = false;
     bool m_aggregated = false;
+    bool m_dryRun = false;
+    bool m_reviewFlagged = false;
+    QHash<int, QString> m_samples;
     QString m_miscFolder;
     std::shared_ptr<std::atomic_bool> m_cancel;
     quint64 m_token = 0;

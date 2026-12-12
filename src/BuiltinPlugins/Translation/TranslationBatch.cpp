@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <QJsonDocument>
 #include <QJsonParseError>
+#include <QRegularExpression>
 #include <QSet>
 
 namespace BuiltinPlugins::Translation {
@@ -274,6 +275,33 @@ QJsonArray matchingTerms(const QJsonArray &terms, const QString &text)
         }
     }
     return result;
+}
+
+QStringList qualityFlags(const QString &source, const QString &translation,
+                         const QString &language, const QJsonArray &terms)
+{
+    if (translation.trimmed().isEmpty()) return {"missing"};
+    QStringList flags;
+    const auto length = translation.toUcs4().size();
+    const double ratio = double(length) / qMax<qsizetype>(1, source.toUcs4().size());
+    if (ratio < .2 || ratio > 3.5) flags.append("length_ratio");
+    if (translation == source) flags.append("unchanged");
+    if (language.startsWith("zh", Qt::CaseInsensitive)) {
+        const auto residual = std::count_if(translation.cbegin(), translation.cend(), [](QChar c) {
+            return c.script() == QChar::Script_Hiragana || c.script() == QChar::Script_Katakana;
+        });
+        if (residual >= 4 && residual * 5 > length) flags.append("kana_residue");
+    }
+    static const QRegularExpression repeated(QStringLiteral(R"((\S{4,32})\1\1)"));
+    if (repeated.match(translation).hasMatch()) flags.append("repetition");
+    for (const auto &term : matchingTerms(terms, source)) {
+        if (term.toObject().value("locked").toBool()
+            && !translation.contains(term.toObject().value("target").toString())) {
+            flags.append("locked_term");
+            break;
+        }
+    }
+    return flags;
 }
 
 QString systemPrompt(const QString &phase, const QString &language, const QString &style)
