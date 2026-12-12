@@ -82,7 +82,7 @@ public slots:
     bool UpdatePage(QString filename, QString text, QList<ElementIndex> location);
     void UpdatePageDone();
     void DelayedScrollTo();
-    void ScrollTo(QList<ElementIndex> location);
+    void ScrollTo(const QList<ElementIndex> &location, bool force = true);
     void SetZoomFactor(float factor);
     void LinkClicked(const QUrl &url);
     void EmitGoToPreviewLocationRequest();

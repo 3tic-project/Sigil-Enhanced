@@ -184,7 +184,7 @@ void FlowTab::DelayedInitialization()
     DelayedConnectSignalsToSlots();
 
     // sync Preview to where CodeView is now
-    emit ScrollPreviewImmediately();
+    EmitScrollPreviewImmediately();
 
 }
 
@@ -385,8 +385,7 @@ void FlowTab::EmitUpdatePreviewImmediately()
 
 void FlowTab::EmitScrollPreviewImmediately()
 {
-      DBG qDebug() << "FlowTab emiting ScrollPreviewImmediately from EmitScrollPreviewImmediately";
-      emit ScrollPreviewImmediately();
+    emit ScrollPreviewRequested(true);
 }
 
 void FlowTab::EmitUpdateCursorPosition()
@@ -1291,8 +1290,19 @@ void FlowTab::ConnectCodeViewSignalsToSlots()
     connect(m_wCodeView, SIGNAL(SpellingHighlightRefreshRequest()), this, SIGNAL(SpellingHighlightRefreshRequest()));
     connect(m_wCodeView, SIGNAL(ShowStatusMessageRequest(const QString &)), this, SIGNAL(ShowStatusMessageRequest(const QString &)));
     connect(m_wCodeView, SIGNAL(FilteredTextChanged()), this, SLOT(EmitContentChanged()));
-    //  This is needed to capture scroll from arrow keys and the like
-    connect(m_wCodeView, SIGNAL(FilteredCursorMoved()), this, SLOT(EmitScrollPreviewImmediately()));
+    // Sample the latest caret at most once per interval. Restarting on every
+    // key repeat would leave Preview stationary until the key is released.
+    auto *scrollTimer = new QTimer(this);
+    scrollTimer->setSingleShot(true);
+    scrollTimer->setInterval(60);
+    connect(m_wCodeView, &CodeViewEditor::FilteredCursorMoved, scrollTimer, [scrollTimer]() {
+        if (!scrollTimer->isActive()) scrollTimer->start();
+    });
+    connect(scrollTimer, &QTimer::timeout, this, [this]() {
+        if (QApplication::mouseButtons() == Qt::NoButton) emit ScrollPreviewRequested(false);
+    });
+    connect(this, &FlowTab::ScrollPreviewRequested, scrollTimer, &QTimer::stop);
+    connect(m_wCodeView, &CodeViewEditor::PageUpdated, scrollTimer, &QTimer::stop);
     connect(m_wCodeView, SIGNAL(PageUpdated()), this, SLOT(EmitUpdatePreview()));
     connect(m_wCodeView, SIGNAL(PageClicked()), this, SLOT(EmitScrollPreviewImmediately()));
     connect(m_wCodeView, SIGNAL(DocumentSet()), this, SLOT(EmitUpdatePreviewImmediately()));

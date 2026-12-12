@@ -614,7 +614,7 @@ private slots:
 
     void UpdatePreviewRequest();
     void UpdatePreviewTabRequest();
-    void ScrollPreview();
+    void ScrollPreview(bool force);
     void UpdatePreview();
     void InspectHTML();
     void ToggleDeveloperTools(bool show);

@@ -5932,29 +5932,16 @@ void MainWindow::UpdatePreviewTabRequest()
 }
 
 
-void MainWindow::ScrollPreview()
+void MainWindow::ScrollPreview(bool force)
 {
-    DBG qDebug() << "in ScrollPreview called from FlowTab";
-    QList<ElementIndex> location;
-    HTMLResource *html_resource;
+    // A pending page refresh will read the latest caret from the edited source.
+    if (m_IsClosing || (!force && m_PreviewTimer.isActive())) return;
+    auto *tab = qobject_cast<FlowTab *>(GetCurrentContentTab());
+    if (!tab || !tab->IsLoadingFinished() || !tab->GetLoadedResource()) return;
 
-    ContentTab *tab = GetCurrentContentTab();
-    if (tab != NULL) {
-        html_resource = qobject_cast<HTMLResource *>(tab->GetLoadedResource());
-        if (html_resource) {
-            FlowTab *flow_tab = qobject_cast<FlowTab *>(tab);
-            if (flow_tab) {
-                // Make sure the document is loaded.  As soon as the views are created
-                // signals are sent that it has changed which requests Preview to update
-                // so these need to be ignored.  Once the document is loaded it signals again.
-                if (!flow_tab->IsLoadingFinished()) {
-                    return;
-                }
-                location = flow_tab->GetCaretLocation();
-                m_PreviewWindow->ScrollTo(location);
-            }
-        }
-    }
+    const auto location = tab->GetCaretLocation();
+    SelectEntryOnHeadingToolbar(tab->GetCaretElementName());
+    m_PreviewWindow->ScrollTo(location, force);
 }
 
 
@@ -6011,6 +5998,7 @@ void MainWindow::UpdatePreview()
                 }
                 text = flow_tab->GetText();
                 location = flow_tab->GetCaretLocation();
+                SelectEntryOnHeadingToolbar(flow_tab->GetCaretElementName());
                 DBG qDebug() << "MW: UpdatePreview using flow_tab Caret Location";
             } else {
                 text = m_PreviousHTMLText;
@@ -8781,7 +8769,7 @@ void MainWindow::MakeTabConnections(ContentTab *tab)
         connect(tab,   SIGNAL(InsertFileRequest()), this,  SLOT(InsertFileDialog()));
         connect(tab,   SIGNAL(UpdatePreview()), this, SLOT(UpdatePreviewRequest()));
         connect(tab,   SIGNAL(UpdatePreviewImmediately()), this, SLOT(UpdatePreview()));
-        connect(tab,   SIGNAL(ScrollPreviewImmediately()), this, SLOT(ScrollPreview()));
+        connect(tab,   SIGNAL(ScrollPreviewRequested(bool)), this, SLOT(ScrollPreview(bool)));
     }
 
     if (rType != Resource::AudioResourceType &&

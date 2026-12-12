@@ -312,7 +312,7 @@ signals:
 
     void UpdatePreview();
     void UpdatePreviewImmediately();
-    void ScrollPreviewImmediately();
+    void ScrollPreviewRequested(bool force);
 
 public slots:
     void EmitUpdatePreview();

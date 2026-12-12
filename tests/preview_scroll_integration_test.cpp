@@ -1,0 +1,144 @@
+#include "EmbedPython/EmbeddedPython.h" // Python must precede Qt's slots macro.
+
+#include <QElapsedTimer>
+#include <QEventLoop>
+#include <QResource>
+#include <QTimer>
+#include <QWebEnginePage>
+#include <QWebEngineScript>
+#include <QWebEngineUrlScheme>
+
+#include <memory>
+#include <stdexcept>
+
+#include "BookManipulation/FolderKeeper.h"
+#include "MainUI/MainApplication.h"
+#include "MainUI/MainWindow.h"
+#include "MainUI/PreviewWindow.h"
+#include "ResourceObjects/HTMLResource.h"
+#include "Tabs/FlowTab.h"
+#include "ViewEditors/CodeViewEditor.h"
+#include "ViewEditors/ViewPreview.h"
+
+namespace {
+
+void require(bool condition, const char *message)
+{
+    if (!condition) throw std::runtime_error(message);
+}
+
+void settle(int milliseconds = 30)
+{
+    QEventLoop loop;
+    QTimer::singleShot(milliseconds, &loop, &QEventLoop::quit);
+    loop.exec();
+}
+
+bool waitFor(ViewPreview &view, const QString &expression)
+{
+    auto matched = std::make_shared<bool>(false);
+    QElapsedTimer deadline;
+    deadline.start();
+    while (!*matched && deadline.elapsed() < 5000) {
+        if (view.IsLoadingFinished()) {
+            view.page()->runJavaScript(expression, QWebEngineScript::ApplicationWorld,
+                [matched](const QVariant &value) { *matched = value.toBool(); });
+        }
+        settle();
+    }
+    return *matched;
+}
+
+void run(const QString &fixture)
+{
+    SettingsStore settings;
+    settings.setUIPreviewTimeout(120);
+    settings.setZoomPreview(1.0f);
+    MainWindow window(fixture);
+    window.showNormal();
+    auto *preview = window.findChild<PreviewWindow *>();
+    auto *view = preview ? preview->findChild<ViewPreview *>("webpreview") : nullptr;
+    auto *keeper = window.GetCurrentBook()->GetFolderKeeper();
+    auto *chapter = qobject_cast<HTMLResource *>(keeper->GetResourceByBookPath("OEBPS/a.xhtml"));
+    require(preview && view && chapter, "Preview fixture is unavailable");
+    preview->show();
+    window.OpenResourceAndWaitUntilLoaded(chapter);
+    auto *tab = qobject_cast<FlowTab *>(window.GetCurrentContentTab());
+    auto *editor = tab ? tab->findChild<CodeViewEditor *>() : nullptr;
+    require(editor, "Chapter was not opened in Code View");
+    const QString source = QStringLiteral(
+        "<!DOCTYPE html><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Scroll</title></head>"
+        "<body><p style=\"height:3000px\">First</p>\n"
+        "<p id=\"target\">Destination</p><p style=\"height:3000px\">Last</p></body></html>");
+    chapter->SetTextAsUndoableEdit(source);
+    require(waitFor(*view, "!!document.getElementById('target')"), "Preview failed to load the chapter");
+    settle(200);
+    auto move = [&](int pos) {
+        QTextCursor cursor(editor->document());
+        cursor.setPosition(pos);
+        editor->setTextCursor(cursor);
+    };
+
+    int automatic = 0;
+    int forced = 0;
+    QObject observer;
+    QObject::connect(tab, &FlowTab::ScrollPreviewRequested, &observer, [&](bool force) {
+        if (force) ++forced;
+        else ++automatic;
+    });
+    const int target = source.indexOf("Destination");
+    move(source.indexOf("First"));
+    for (int i = 0; i < 8; ++i) move(target + i);
+    require(automatic == 0, "A burst of cursor moves dispatched synchronously");
+    const QString centered = QStringLiteral(
+        "getSelection().anchorNode === document.getElementById('target') && "
+        "Math.abs(document.getElementById('target').getBoundingClientRect().top - innerHeight/2) < 2");
+    require(waitFor(*view, centered), "The last caret in the burst was not centered");
+    require(automatic == 1 && forced == 0, "A cursor burst was not coalesced");
+
+    view->page()->runJavaScript("window.scrollTo(0,0)", QWebEngineScript::ApplicationWorld);
+    require(waitFor(*view, "scrollY === 0"), "Manual scroll failed");
+    move(target + 8);
+    settle(180);
+    require(automatic == 2 && waitFor(*view, "scrollY === 0"),
+            "Movement within one element overrode manual scrolling");
+
+    move(target + 9);
+    editor->PageClicked();
+    require(forced == 1, "An explicit click did not synchronize immediately");
+    require(waitFor(*view, centered), "A click could not recenter the same paragraph");
+    settle(120);
+    require(automatic == 2, "A delayed cursor update survived an explicit click");
+}
+
+} // namespace
+
+int main(int argc, char **argv)
+{
+    QWebEngineUrlScheme scheme("sigil");
+    scheme.setSyntax(QWebEngineUrlScheme::Syntax::Path);
+    scheme.setFlags(QWebEngineUrlScheme::SecureScheme | QWebEngineUrlScheme::LocalScheme |
+                    QWebEngineUrlScheme::LocalAccessAllowed | QWebEngineUrlScheme::ContentSecurityPolicyIgnored |
+                    QWebEngineUrlScheme::FetchApiAllowed);
+    QWebEngineUrlScheme::registerScheme(scheme);
+    MainApplication app(argc, argv);
+    app.setQuitOnLastWindowClosed(false);
+#ifdef Q_OS_MAC
+    QResource::registerResource(app.applicationDirPath() + "/../Resources/main.rcc");
+#else
+    QResource::registerResource(app.applicationDirPath() + "/iconthemes/main.rcc");
+#endif
+    try {
+        require(argc == 3, "Expected source root and disposable EPUB fixture");
+        const QString root = QString::fromLocal8Bit(argv[1]);
+        auto &python = EmbeddedPython::instance();
+        python.addToPythonSysPath(qEnvironmentVariable("SIGIL_TEST_PYTHON_ROOT"));
+        python.addToPythonSysPath(root + "/src/Resource_Files/plugin_launchers/python");
+        python.addToPythonSysPath(root + "/src/Resource_Files/python3lib");
+        run(QString::fromLocal8Bit(argv[2]));
+    } catch (const std::exception &error) {
+        qCritical("%s", error.what());
+        return 1;
+    }
+    return 0;
+}

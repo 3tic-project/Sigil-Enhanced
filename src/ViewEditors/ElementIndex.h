@@ -55,6 +55,11 @@
          * index of -1 means this is a destination node
          */
         int index;
+
+        bool operator==(const ElementIndex &other) const
+        {
+            return index == other.index && name == other.name;
+        }
     };
 
 // For example for this hierarchy:

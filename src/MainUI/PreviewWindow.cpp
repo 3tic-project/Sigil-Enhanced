@@ -497,13 +497,14 @@ void PreviewWindow::DelayedScrollTo()
     m_Preview->ExecuteCaretUpdate();
 }
 
-void PreviewWindow::ScrollTo(QList<ElementIndex> location)
+void PreviewWindow::ScrollTo(const QList<ElementIndex> &location, bool force)
 {
     DBG qDebug() << "received a PreviewWindow ScrollTo event";
     if (!m_Preview->isVisible()) {
         return;
     }
-    DBG { foreach(ElementIndex ei, location) qDebug() << "name: " << ei.name << " index: " << ei.index; }
+    // Explicit clicks and navigation must still recenter a manually scrolled view.
+    if (!force && location == m_location) return;
     SetCaretLocation(location);
     if (!m_updatingPage) {
         m_Preview->StoreCaretLocationUpdate(m_location);
@@ -572,12 +573,7 @@ QList<ElementIndex> PreviewWindow::GetCaretLocation()
 void PreviewWindow::SetCaretLocation(const QList<ElementIndex> &loc)
 {
     DBG qDebug() << "PreviewWindow in SetCaretLocation";
-    QList<ElementIndex> hierarchy;
-    foreach(ElementIndex ei, loc) {
-        hierarchy << ei;
-        DBG qDebug() << "name: " << ei.name << " index: " << ei.index;
-    }
-    m_location = hierarchy;
+    m_location = loc;
     if (m_VisualTypesetting) {
         m_VisualTypesetting->setCurrentElement(m_location);
     }
