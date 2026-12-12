@@ -23,6 +23,8 @@
 #include <QEvent>
 #include <QEventLoop>
 #include <QDeadlineTimer>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QTimer>
 #include <QSize>
 #include <QUrl>
@@ -49,13 +51,21 @@
 
 #define DBG if(0)
 
-const QString SET_CURSOR_JS2 =
-    "var range = document.createRange();"
-    "range.setStart(element, 0);"
-    "range.setEnd(element, 0);"
-    "var selection = window.getSelection();"
-    "selection.removeAllRanges();"
-    "selection.addRange(range);";
+static QString ScrollToElementScript(const QString &selector, const QString &viewportFraction)
+{
+    return QStringLiteral(R"JS(
+((element) => {
+    if (!element) return;
+    const rect = element.getBoundingClientRect();
+    window.scrollTo({
+        top: window.scrollY + rect.top - window.innerHeight * %1,
+        left: window.scrollX + rect.left,
+        behavior: "instant"
+    });
+    window.getSelection().collapse(element, 0);
+})(%2)
+)JS").arg(viewportFraction, selector);
+}
 
 const QString SET_PREVIEW_COLORS =
     "document.body.style.backgroundColor=\"%1\"; "
@@ -101,8 +111,6 @@ struct HTMLResult {
 ViewPreview::ViewPreview(QWidget *parent, bool setbackground)
     : QWebEngineView(parent),
       m_isLoadFinished(false),
-      c_jQuery(Utility::ReadUnicodeTextFile(":/javascript/jquery-3.6.4.min.js")),
-      c_jQueryScrollTo(Utility::ReadUnicodeTextFile(":/javascript/jquery.scrollTo-2.1.2-min.js")),
       c_GetCaretLocation(Utility::ReadUnicodeTextFile(":/javascript/book_view_current_location.js")),
       m_CaretLocationUpdate(QString()),
       m_CustomSetDocumentInProgress(false),
@@ -196,14 +204,7 @@ void ViewPreview::SetPreviewColors(const QString &bg, const QString &fg)
 
 void ViewPreview::ScrollToTop()
 {
-    QString caret_location = "var elementList = document.getElementsByTagName(\"body\");"
-                             "var element = elementList[0];";
-    QString scroll = "var from_top = window.innerHeight / 2;"
-                     "if (typeof element !== 'undefined') {"
-                     "    $.scrollTo(element, 0, {offset: {top:-from_top, left:0} });";
-    QString script = caret_location + scroll + SET_CURSOR_JS2 + "}";
-
-    DoJavascript(script);
+    DoJavascript(ScrollToElementScript(QStringLiteral("document.body"), QStringLiteral("0.5")));
 }
 
 void ViewPreview::ScrollToFragment(const QString &fragment)
@@ -221,12 +222,9 @@ void ViewPreview::ScrollToFragmentInternal(const QString &fragment)
         ScrollToTop();
         return;
     }
-    QString caret_location = "var element = document.getElementById(\"" % fragment % "\");";
-    QString scroll = "var from_top = window.innerHeight / 2.5;"
-                     "if (typeof element !== 'undefined') {"
-                     "$.scrollTo(element, 0, {offset: {top:-from_top, left:0 } });";
-    QString script = caret_location + scroll + SET_CURSOR_JS2 + "}";
-    DoJavascript(script);
+    const auto id = QJsonDocument(QJsonArray{fragment}).toJson(QJsonDocument::Compact);
+    const QString selector = QStringLiteral("document.getElementById(%1[0])").arg(QString::fromUtf8(id));
+    DoJavascript(ScrollToElementScript(selector, QStringLiteral("0.4")));
 }
 
 void ViewPreview::LinkHovered(const QString &url)
@@ -272,9 +270,17 @@ void ViewPreview::UpdateFinishedState(bool okay)
     // even when there are no apparent errors!
 
     DBG qDebug() << "UpdateFinishedState with okay " << okay;
-    // m_isLoadFinished = true;
     m_LoadOkay = okay;
+    m_isLoadFinished = true;
     HideOverlay();
+    if (m_CustomSetDocumentInProgress) {
+        m_CustomSetDocumentInProgress = false;
+        if (!m_pendingScrollToFragment.isEmpty()) {
+            ScrollToFragment(m_pendingScrollToFragment);
+            m_pendingScrollToFragment.clear();
+        }
+    }
+    emit DocumentLoaded();
 }
 
 void ViewPreview::HideOverlay()
@@ -353,61 +359,6 @@ void ViewPreview::GrabFocus()
     QWebEngineView::setFocus();
 }
 
-// do not set load to finished until jqery has been loaded
-void ViewPreview::WebPageJavascriptOnLoad()
-{
-    DBG qDebug() << "WebPageJavascriptOnLoad start";
-    page()->runJavaScript(c_jQuery, QWebEngineScript::ApplicationWorld);
-    page()->runJavaScript(c_jQueryScrollTo, QWebEngineScript::ApplicationWorld);
-    DBG qDebug() << "WebPageJavascriptOnLoad end";
-    DBG qDebug() << "WebPageJavascriptOnLoad with m_CustomSetDocumentInProgress: " << m_CustomSetDocumentInProgress;
-    m_isLoadFinished = true;
-    if (m_CustomSetDocumentInProgress) {
-        // setZoomFactor(m_CurrentZoomFactor);
-        if (!m_pendingScrollToFragment.isEmpty()) {
-            ScrollToFragment(m_pendingScrollToFragment);
-            m_pendingScrollToFragment.clear();
-        } else {
-            // Zoom must be complete before scrolling to an element and centering on it
-            // *but* is not instantaneous.
-            // It is better to delay this and handle it in PreviewWindow
-            // executeCaretUpdateInternal();
-        }
-        m_CustomSetDocumentInProgress = false;
-    }
-    emit DocumentLoaded();
-}
-
-QString ViewPreview::GetElementSelectingJS_NoTextNodes(const QList<ElementIndex> &hierarchy) const
-{
-    // TODO: see if replacing jQuery with pure JS will speed up
-    // caret location scrolling... note the children()/contents() difference:
-    // children() only considers element nodes, contents() considers text nodes too.
-    QString element_selector = "$('html')";
-    // We will have a different hierarchy depending on whether it was generated by CodeView or
-    // generated by Preview. If the last element is '#text', strip it off and make sure the
-    // element preceding it has a -1 index in order for the caret to move correctly.
-    bool adjust_last_index = false;
-    int hierarchy_length = hierarchy.count() - 1;
-
-    if (hierarchy_length > 1 && hierarchy.last().name == "#text") {
-        hierarchy_length--;
-    }
-
-    for (int i = 0; i < hierarchy_length; ++i) {
-        int index = hierarchy[ i ].index;
-
-        if ((i == hierarchy_length) && adjust_last_index) {
-            index = -1;
-        }
-
-        element_selector.append(QString(".children().eq(%1)").arg(index));
-    }
-
-    element_selector.append(".get(0)");
-    return element_selector;
-}
-
 QList<ElementIndex> ViewPreview::GetCaretLocation()
 {
 #if 0
@@ -449,7 +400,16 @@ QString ViewPreview::ConvertHierarchyToQWebPath(const QList<ElementIndex>& hiera
 
 QString ViewPreview::ElementSelectingJavascript(const QList<ElementIndex> &hierarchy) const
 {
-    return GetElementSelectingJS_NoTextNodes(hierarchy);
+    // Each index selects an element child of the current node. When Preview
+    // reports a text selection, its parent's index counts all child nodes,
+    // so stop at that parent instead.
+    int count = hierarchy.size() - 1;
+    if (count > 0 && hierarchy.last().name == QL1SV("#text")) --count;
+    QString selector = QStringLiteral("document.documentElement");
+    for (int i = 0; i < count; ++i) {
+        selector += QStringLiteral("?.children[%1]").arg(hierarchy.at(i).index);
+    }
+    return selector;
 }
 
 void ViewPreview::StoreCurrentCaretLocation()
@@ -463,28 +423,9 @@ void ViewPreview::StoreCurrentCaretLocation()
 
 void ViewPreview::StoreCaretLocationUpdate(const QList<ElementIndex> &hierarchy)
 {
-    DBG qDebug() << "in StoreCaretLocationUpdate";
-    QString caret_location = "var element = " + GetElementSelectingJS_NoTextNodes(hierarchy) + ";";
-    // We scroll to the element and center the screen on it
-    QString scroll = "var from_top = window.innerHeight / 2;"
-                     "if (typeof element !== 'undefined') {"
-                     "$.scrollTo( element, 0, {offset: {top:-from_top, left:0 } } );";
-    m_CaretLocationUpdate = caret_location + scroll + SET_CURSOR_JS2 + "}";
+    m_CaretLocationUpdate = ScrollToElementScript(ElementSelectingJavascript(hierarchy),
+                                                 QStringLiteral("0.5"));
 }
-
-QString ViewPreview::GetElementSelectingJS_WithTextNode(const QList<ElementIndex> &hierarchy) const
-{
-    QString element_selector = "$('html')";
-
-    for (int i = 0; i < hierarchy.count() - 1; ++i) {
-        element_selector.append(QString(".children().eq(%1)").arg(hierarchy[ i ].index));
-    }
-
-    element_selector.append(QString(".contents().eq(%1)").arg(hierarchy.last().index));
-    element_selector.append(".get(0)");
-    return element_selector;
-}
-
 
 bool ViewPreview::ExecuteCaretUpdate(bool default_to_top)
 {
@@ -535,7 +476,6 @@ void ViewPreview::ClearWebCache()
     disconnect(page(), SIGNAL(loadStarted()), this, SLOT(LoadingStarted()));
     disconnect(page(), SIGNAL(loadProgress(int)), this, SLOT(LoadingProgress(int)));
     disconnect(page(), SIGNAL(loadFinished(bool)), this, SLOT(UpdateFinishedState(bool)));
-    disconnect(page(), SIGNAL(loadFinished(bool)), this, SLOT(WebPageJavascriptOnLoad()));
     disconnect(page(), SIGNAL(LinkClicked(const QUrl &)), this, SIGNAL(LinkClicked(const QUrl &)));
     disconnect(page(), SIGNAL(linkHovered(const QString &)), this, SLOT(LinkHovered(const QString &)));
     { 
@@ -550,7 +490,6 @@ void ViewPreview::ClearWebCache()
     connect(page(), SIGNAL(loadStarted()), this, SLOT(LoadingStarted()));
     connect(page(), SIGNAL(loadProgress(int)), this, SLOT(LoadingProgress(int)));
     connect(page(), SIGNAL(loadFinished(bool)), this, SLOT(UpdateFinishedState(bool)));
-    connect(page(), SIGNAL(loadFinished(bool)), this, SLOT(WebPageJavascriptOnLoad()));
     connect(page(), SIGNAL(LinkClicked(const QUrl &)), this, SIGNAL(LinkClicked(const QUrl &)));
     connect(page(), SIGNAL(linkHovered(const QString &)), this, SLOT(LinkHovered(const QString &)));
     
@@ -610,7 +549,6 @@ void ViewPreview::ConnectSignalsToSlots()
 {
     DBG qDebug() << "In ViewPreview ConnectSignalsToSlots";
     connect(page(), SIGNAL(loadFinished(bool)), this, SLOT(UpdateFinishedState(bool)));
-    connect(page(), SIGNAL(loadFinished(bool)), this, SLOT(WebPageJavascriptOnLoad()));
     connect(page(), SIGNAL(loadStarted()), this, SLOT(LoadingStarted()));
     connect(page(), SIGNAL(loadProgress(int)), this, SLOT(LoadingProgress(int)));
     connect(page(), SIGNAL(LinkClicked(const QUrl &)), this, SIGNAL(LinkClicked(const QUrl &)));

@@ -78,7 +78,6 @@ public:
      * Scrolls the editor to the specified fragment when the document is loaded.
      *
      * @param fragment The fragment ID to scroll to.
-     *                 It should have the "#" character as the first character.
      */
     void ScrollToFragment(const QString &fragment);
 
@@ -164,43 +163,12 @@ protected slots:
     void LoadingProgress(int progress);
     void LinkHovered(const QString &url);
 
-protected:
-
-private slots:
-
-    /**
-     * Loads the required JavaScript on web page loads.
-     */
-    void WebPageJavascriptOnLoad();
-
-    void executeCaretUpdateInternal() {
-        ExecuteCaretUpdate();
-    }
-
 private:
 
     /**
      * Actually performs the scrolling, will only be invoked after the document has loaded.
      */
     void ScrollToFragmentInternal(const QString &fragment);
-
-    /**
-     * Builds the element-selecting JavaScript code, ignoring the text nodes.
-     * Always just chains children() jQuery calls.
-     *
-     * @return The element-selecting JavaScript code.
-     */
-    QString GetElementSelectingJS_NoTextNodes(const QList<ElementIndex> &hierarchy) const;
-
-    /**
-     * Builds the element-selecting JavaScript code, ignoring all the
-     * text nodes except the last one.
-     * Chains children() jQuery calls, and then the contents() function
-     * for the last element (the text node, naturally).
-     *
-     * @return The element-selecting JavaScript code.
-     */
-    QString GetElementSelectingJS_WithTextNode(const QList<ElementIndex> &hierarchy) const;
 
     /**
      * Connects all the required signals to their respective slots.
@@ -214,17 +182,6 @@ private:
     WebEngPage *m_ViewWebPage;
 
     float m_CurrentZoomFactor;
-
-    /**
-     * The javascript source code of the jQuery library.
-     */
-    const QString c_jQuery;
-
-    /**
-     * The javascript source code of the jQuery
-     * ScrollTo extension library.
-     */
-    const QString c_jQueryScrollTo;
 
     /**
      * The JavaScript source code used

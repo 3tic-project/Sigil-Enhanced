@@ -69,7 +69,8 @@ void run(const QString &fixture)
     const QString source = QStringLiteral(
         "<!DOCTYPE html><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Scroll</title></head>"
         "<body><p style=\"height:3000px\">First</p>\n"
-        "<p id=\"target\">Destination</p><p style=\"height:3000px\">Last</p></body></html>");
+        "<p id=\"target\"><!-- note -->Destination</p>"
+        "<p id=\"a&quot;b\" style=\"height:3000px\">Last</p></body></html>");
     chapter->SetTextAsUndoableEdit(source);
     require(waitFor(*view, "!!document.getElementById('target')"), "Preview failed to load the chapter");
     settle(200);
@@ -109,6 +110,33 @@ void run(const QString &fixture)
     require(waitFor(*view, centered), "A click could not recenter the same paragraph");
     settle(120);
     require(automatic == 2, "A delayed cursor update survived an explicit click");
+
+    require(waitFor(*view, "typeof window.jQuery === 'undefined'"), "Preview still injects jQuery");
+    require(view->GetCaretLocation() == editor->GetCaretLocation(),
+            "Preview did not round trip the element path");
+    view->page()->runJavaScript(
+        "getSelection().collapse(document.getElementById('target').lastChild, 3)",
+        QWebEngineScript::ApplicationWorld);
+    require(waitFor(*view, "getSelection().anchorNode.nodeType === Node.TEXT_NODE"),
+            "Could not place a text caret in Preview");
+    const auto textPath = view->GetCaretLocation();
+    require(textPath.size() == 4 && textPath.at(1).index == 1
+                && textPath.at(2).index == 1 && textPath.last().name == "#text",
+            "Text caret ignored a preceding comment or counted whitespace between elements");
+    require(waitFor(*view, view->ElementSelectingJavascript(textPath) + " === document.getElementById('target')"),
+            "Metrics selector failed to resolve a text caret's parent");
+    view->StoreCaretLocationUpdate(textPath);
+    view->ExecuteCaretUpdate();
+    require(waitFor(*view, centered), "Restoring a text path failed");
+    view->ScrollToTop();
+    require(waitFor(*view, "scrollY === 0 && getSelection().anchorNode === document.body"),
+            "Scroll to top did not reset the caret");
+    view->ScrollToFragment(QStringLiteral("a\"b"));
+    require(waitFor(*view, "getSelection().anchorNode.textContent === 'Last' && scrollY > 0"),
+            "A fragment containing a quote was not selected");
+    view->ScrollToFragment(QStringLiteral("missing"));
+    require(waitFor(*view, "getSelection().anchorNode.textContent === 'Last'"),
+            "A missing fragment changed the selection");
 }
 
 } // namespace

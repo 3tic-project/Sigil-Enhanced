@@ -1,24 +1,17 @@
-var startNode = document.getSelection().anchorNode;
-if ( typeof startNode !== 'undefined'  && startNode !== null) {
-    // create a reverse function for jQuery
-    $.fn.reverse = [].reverse;
+(() => {
+    let node = window.getSelection().anchorNode;
+    if (!node) return "";
 
-    var hierarchy = $( startNode ).parents().reverse().add( $( startNode ) ) ;
-
-    var hierarchy_string = hierarchy.map(function () 
-        { 
-         if ( undefined != $( this ).parent().get( 0 ).tagName ) {
-
-             var first_part = $( this ).parent().get( 0 ).tagName + " ";
-
-             // Webkit and QDomDocument count text nodes differently for some reason,
-             // so we count non-text children until we reach the caret text node
-             if ( this.nodeName != "#text"  )
-                 return first_part + $( this ).parent().children().index( this ); 
-             else
-                 return first_part + jQuery.inArray( this, $( this ).parent().contents() );
-
-         }}).get().join(",");
-
-    hierarchy_string += "," + startNode.nodeName + " -1" ;
-}
+    const path = [node.nodeName + " -1"];
+    while (node.parentElement) {
+        const parent = node.parentElement;
+        // Only the final text node uses a childNodes index. Every other
+        // step must ignore whitespace and comments between elements.
+        const siblings = node.nodeType === Node.TEXT_NODE ? parent.childNodes : parent.children;
+        const index = Array.prototype.indexOf.call(siblings, node);
+        if (index < 0) return "";
+        path.push(parent.tagName + " " + index);
+        node = parent;
+    }
+    return node === document.documentElement ? path.reverse().join(",") : "";
+})()
