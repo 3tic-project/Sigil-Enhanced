@@ -1,4 +1,5 @@
 #include "EmbedPython/EmbeddedPython.h"
+#include <QSettings>
 #include <atomic>
 #include <QCoreApplication>
 #include <QDateTime>
@@ -223,7 +224,8 @@ int main(int argc, char **argv)
         const QByteArray mode(argv[3]); const bool live = mode.startsWith("live");
         const QString configuration = qEnvironmentVariable("SIGIL_LIVE_AGENT_CONFIG");
         require(!configuration.isEmpty(), "Missing explicit Agent configuration path");
-        SettingsStore original(configuration), isolated; original.beginGroup("native_agent"); isolated.beginGroup("native_agent");
+        QSettings original(configuration, QSettings::IniFormat);
+        SettingsStore isolated; original.beginGroup("native_agent"); isolated.beginGroup("native_agent");
         for (const QString &key : original.childKeys()) if (!key.startsWith("provider_")) isolated.setValue(key, original.value(key));
         isolated.sync();
         AgentSettings model; require(!model.apiKey().isEmpty() && !model.model().isEmpty(), "Existing Agent connection is incomplete");
