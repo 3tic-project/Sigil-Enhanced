@@ -233,9 +233,34 @@ bool isConvertibleKind(VerticalLayoutAnalyzer::PageKind kind, int riskScore)
 // 分析
 // ---------------------------------------------------------------------
 
-VerticalToHorizontalConverter::VerticalToHorizontalConverter(Book* book)
-    : m_Book(book)
+VerticalToHorizontalConverter::VerticalToHorizontalConverter(Book* book, BookTask::Dispatcher dispatch)
+    : m_Book(book), m_dispatch(std::move(dispatch))
 {
+}
+
+VerticalToHorizontalConverter::Snapshot VerticalToHorizontalConverter::capture(const Options &options) const
+{
+    Snapshot snapshot;
+    auto *opf = m_Book->GetOPF();
+    opf->InitialLoad();
+    snapshot.opfPath = opf->GetRelativePath();
+    snapshot.opfSource = opf->GetText();
+    snapshot.identifiers.insert(snapshot.opfPath, opf->GetIdentifier());
+    auto *keeper = m_Book->GetFolderKeeper();
+    for (auto *css : keeper->GetResourceTypeList<CSSResource>(true)) {
+        css->InitialLoad();
+        snapshot.css.insert(css->GetRelativePath(), css->GetText());
+        snapshot.identifiers.insert(css->GetRelativePath(), css->GetIdentifier());
+    }
+    for (auto *page : keeper->GetResourceTypeList<HTMLResource>(true)) {
+        const QString path = page->GetRelativePath();
+        if (!options.selectedBookPaths.isEmpty() && !options.selectedBookPaths.contains(path)) continue;
+        page->InitialLoad();
+        snapshot.paths.append(path);
+        snapshot.pages.insert(path, page->GetText());
+        snapshot.identifiers.insert(path, page->GetIdentifier());
+    }
+    return snapshot;
 }
 
 VerticalToHorizontalConverter::Analysis VerticalToHorizontalConverter::analyze(const Options& options) const
@@ -246,12 +271,24 @@ VerticalToHorizontalConverter::Analysis VerticalToHorizontalConverter::analyze(c
         return analysis;
     }
 
+    const Snapshot snapshot = capture(options);
+    const bool complete = BookTask::run(m_dispatch, [&](const BookTask::Progress &progress) {
+        analysis = analyzeSnapshot(snapshot, options, progress);
+    });
+    if (!complete || !(capture(options) == snapshot)) {
+        analysis = {};
+        analysis.reasons << QStringLiteral("分析已取消或书籍已更改。");
+    }
+    return analysis;
+}
+
+VerticalToHorizontalConverter::Analysis VerticalToHorizontalConverter::analyzeSnapshot(
+    const Snapshot &snapshot, const Options &options, const BookTask::Progress &progress) const
+{
+    Analysis analysis;
     const bool to_horizontal =
         options.direction == VerticalCssTransformer::ConversionDirection::VerticalToHorizontal;
-
-    OPFResource* opf = m_Book->GetOPF();
-    opf->InitialLoad();
-    const QString opf_source = opf->GetText();
+    const QString &opf_source = snapshot.opfSource;
     const VerticalLayoutAnalyzer::OpfAnalysis opf_analysis = VerticalLayoutAnalyzer::analyzeOpf(opf_source);
     analysis.ok = opf_analysis.ok;
     analysis.epubVersion = opf_analysis.epubVersion;
@@ -261,7 +298,7 @@ VerticalToHorizontalConverter::Analysis VerticalToHorizontalConverter::analyze(c
         && opf_analysis.fixedLayoutCount >= opf_analysis.spineItemCount;
     analysis.hasFixedLayoutItems = opf_analysis.fixedLayoutCount > 0;
     for (const QString& href : opf_analysis.fixedLayoutHrefs) {
-        const QString fixed_path = resolveRelativeHref(opf->GetRelativePath(), href);
+        const QString fixed_path = resolveRelativeHref(snapshot.opfPath, href);
         if (!fixed_path.isEmpty() && !analysis.fixedLayoutBookPaths.contains(fixed_path)) {
             analysis.fixedLayoutBookPaths.append(fixed_path);
         }
@@ -271,14 +308,7 @@ VerticalToHorizontalConverter::Analysis VerticalToHorizontalConverter::analyze(c
         return analysis;
     }
 
-    // CSS 文本缓存
-    QHash<QString, QString> css_text_cache;
-    const QList<CSSResource*> css_resources = m_Book->GetFolderKeeper()->GetResourceTypeList<CSSResource>(true);
-    for (CSSResource* css : css_resources) {
-        css->InitialLoad();
-        css_text_cache.insert(css->GetRelativePath(), css->GetText());
-    }
-
+    const auto &css_text_cache = snapshot.css;
     const QStringList generators = generatorMetadata(opf_source);
 
     // Profile 判定（先于页面循环，使风险评分能应用 DPFJ/EBPAJ 折扣）
@@ -301,36 +331,23 @@ VerticalToHorizontalConverter::Analysis VerticalToHorizontalConverter::analyze(c
     analysis.profileConfidence = profile.confidence;
     analysis.canSwitchHltr = profile.canSwitchHltr;
 
-    const QList<HTMLResource*> html_resources = m_Book->GetFolderKeeper()->GetResourceTypeList<HTMLResource>(true);
-    // If the opposite direction left provenance on any selected page, this is
-    // a reverse operation. Restrict it to pages changed by that earlier run so
-    // originally-horizontal title pages (or originally-vertical subdocuments)
-    // retain their original direction.
-    for (HTMLResource* resource : html_resources) {
-        resource->InitialLoad();
-        const QString bookpath = resource->GetRelativePath();
-        if (!options.selectedBookPaths.isEmpty() && !options.selectedBookPaths.contains(bookpath)) {
-            continue;
-        }
-        const VerticalLayoutAnalyzer::XhtmlAnalysis xhtml =
-            VerticalLayoutAnalyzer::analyzeXhtml(resource->GetText());
+    // Determine reverse conversion scope before classification. Parse each
+    // chapter only once, retaining the context for the ordered result pass.
+    QList<PageContext> contexts;
+    for (int i = 0; i < snapshot.paths.size(); ++i) {
+        if (!progress(i, snapshot.paths.size())) return {};
+        const auto &path = snapshot.paths.at(i);
+        contexts.append(analyzePage(snapshot.pages.value(path), path, css_text_cache, analysis, options));
+        const auto &xhtml = contexts.last().xhtml;
         const bool opposite_generated = to_horizontal
             ? (xhtml.hasH2vOverrideClass || xhtml.hasH2vConversionMarker)
             : (xhtml.hasV2hOverrideClass || xhtml.hasV2hConversionMarker);
-        if (opposite_generated) {
-            analysis.restoringGeneratedConversion = true;
-            break;
-        }
+        if (opposite_generated) analysis.restoringGeneratedConversion = true;
     }
 
-    for (HTMLResource* resource : html_resources) {
-        resource->InitialLoad();
-        const QString bookpath = resource->GetRelativePath();
-        if (!options.selectedBookPaths.isEmpty() && !options.selectedBookPaths.contains(bookpath)) {
-            continue;
-        }
-        const PageContext context = analyzePage(resource, bookpath, css_text_cache, analysis, options);
-
+    for (int i = 0; i < snapshot.paths.size(); ++i) {
+        const auto &bookpath = snapshot.paths.at(i);
+        const auto &context = contexts.at(i);
         FileAnalysis file;
         file.bookpath = bookpath;
         file.kind = context.kind;
@@ -433,14 +450,13 @@ VerticalToHorizontalConverter::Analysis VerticalToHorizontalConverter::analyze(c
 }
 
 VerticalToHorizontalConverter::PageContext VerticalToHorizontalConverter::analyzePage(
-    TextResource* resource,
+    const QString &source,
     const QString& bookpath,
     const QHash<QString, QString>& css_text_cache,
     const Analysis& bookLevel,
     const Options& options) const
 {
     PageContext context;
-    const QString source = resource->GetText();
     context.xhtml = VerticalLayoutAnalyzer::analyzeXhtml(source);
 
     const QStringList linked = linkedStylesheetBookPaths(source, bookpath, css_text_cache);
@@ -619,7 +635,15 @@ VerticalToHorizontalConverter::Result VerticalToHorizontalConverter::convert(con
         options.direction == VerticalCssTransformer::ConversionDirection::VerticalToHorizontal;
     const QString op_name = to_horizontal ? QStringLiteral("竖排转横排") : QStringLiteral("横排转竖排");
 
-    result.before = analyze(options);
+    const auto snapshot = capture(options);
+    const auto cancelled = [&] {
+        addResult(result, ValidationResult::ResType_Warn, QString(),
+                  QStringLiteral("转换已取消或书籍已更改，未写回任何文件。"));
+        return result;
+    };
+    if (!BookTask::run(m_dispatch, [&](const BookTask::Progress &progress) {
+            result.before = analyzeSnapshot(snapshot, options, progress);
+        })) return cancelled();
     if (!result.before.ok) {
         addResult(result, ValidationResult::ResType_Error, QString(),
                   QStringLiteral("%1：整书分析失败，未写回任何文件。").arg(op_name));
@@ -672,45 +696,41 @@ VerticalToHorizontalConverter::Result VerticalToHorizontalConverter::convert(con
                 && file.riskScore < 50);
     };
 
-    for (const FileAnalysis& file : result.before.files) {
-        if (!isConvertible(file)) {
-            continue;
-        }
-        Resource* resource = m_Book->GetFolderKeeper()->GetResourceByBookPath(file.bookpath);
-        TextResource* text_resource = qobject_cast<TextResource*>(resource);
-        if (!text_resource) {
-            continue;
-        }
-        text_resource->InitialLoad();
-        const QString source = text_resource->GetText();
-        const bool switch_target_class = file.canSwitchLayoutClass
-            && options.mode == VerticalCssTransformer::ConversionMode::ProfileAwareRewrite;
-        const VerticalCssTransformer::TransformResult transform =
-            VerticalCssTransformer::transformXhtml(source, options, switch_target_class);
-        if (!transform.ok) {
-            addResult(result, ValidationResult::ResType_Error, file.bookpath,
-                      QStringLiteral("%1：转换失败，未写回。%2").arg(op_name, transform.messages.join(QLatin1Char(' '))));
-            planning_failed = true;
-            continue;
-        }
-        if (options.validateAfterConversion) {
-            QString error;
-            if (!validateXhtmlInvariants(source, transform.text, error)) {
+    const bool prepared = BookTask::run(m_dispatch, [&](const BookTask::Progress &progress) {
+        int index = 0;
+        for (const FileAnalysis& file : result.before.files) {
+            if (!progress(index++, result.before.files.size())) return;
+            if (!isConvertible(file)) continue;
+            const QString source = snapshot.pages.value(file.bookpath);
+            const bool switch_target_class = file.canSwitchLayoutClass
+                && options.mode == VerticalCssTransformer::ConversionMode::ProfileAwareRewrite;
+            const VerticalCssTransformer::TransformResult transform =
+                VerticalCssTransformer::transformXhtml(source, options, switch_target_class);
+            if (!transform.ok) {
                 addResult(result, ValidationResult::ResType_Error, file.bookpath,
-                          QStringLiteral("%1：不变量校验失败（%2），未写回该文件。").arg(op_name, error));
+                          QStringLiteral("%1：转换失败，未写回。%2").arg(op_name, transform.messages.join(QLatin1Char(' '))));
                 planning_failed = true;
                 continue;
             }
+            if (options.validateAfterConversion) {
+                QString error;
+                if (!validateXhtmlInvariants(source, transform.text, error)) {
+                    addResult(result, ValidationResult::ResType_Error, file.bookpath,
+                              QStringLiteral("%1：不变量校验失败（%2），未写回该文件。").arg(op_name, error));
+                    planning_failed = true;
+                    continue;
+                }
+            }
+            if (transform.changed) {
+                PlannedPage page;
+                page.bookpath = file.bookpath;
+                page.source = source;
+                page.transformed = transform.text;
+                pages.append(page);
+            }
         }
-        if (transform.changed) {
-            PlannedPage page;
-            page.resource = text_resource;
-            page.bookpath = file.bookpath;
-            page.source = source;
-            page.transformed = transform.text;
-            pages.append(page);
-        }
-    }
+    });
+    if (!prepared || !(capture(options) == snapshot)) return cancelled();
 
     if (planning_failed) {
         addResult(result, ValidationResult::ResType_Error, QString(),
@@ -763,8 +783,22 @@ VerticalToHorizontalConverter::Result VerticalToHorizontalConverter::convert(con
                       .arg(op_name));
     }
 
-    // stale-source 校验
-    for (const PlannedPage& page : pages) {
+    // Prepare the post-conversion report before writes, so Cancel can never
+    // leave a partially converted book. A dry run leaves the source untouched.
+    result.after = result.before;
+    if (!options.dryRun) {
+        Snapshot projected = snapshot;
+        projected.opfSource = opf_text;
+        for (const auto &page : std::as_const(pages)) projected.pages[page.bookpath] = page.transformed;
+        if (!BookTask::run(m_dispatch, [&](const BookTask::Progress &progress) {
+                result.after = analyzeSnapshot(projected, options, progress);
+            }) || !(capture(options) == snapshot)) return cancelled();
+    }
+
+    // Resolve live targets only after all cancellable work has finished.
+    for (PlannedPage& page : pages) {
+        page.resource = qobject_cast<TextResource*>(m_Book->GetFolderKeeper()->GetResourceByBookPath(page.bookpath));
+        if (!page.resource) return cancelled();
         if (page.resource->GetText() != page.source) {
             addResult(result, ValidationResult::ResType_Error, page.bookpath,
                       QStringLiteral("%1：%2 在分析后被修改，未写回任何文件。").arg(op_name, page.bookpath));
@@ -832,7 +866,6 @@ VerticalToHorizontalConverter::Result VerticalToHorizontalConverter::convert(con
         m_Book->SetModified();
     }
     result.bookBrowserRefreshRequired = result.modified;
-    result.after = analyze(options);
     result.ok = true;
     addResult(result, ValidationResult::ResType_Info, QString(),
               options.dryRun

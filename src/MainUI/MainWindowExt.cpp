@@ -2617,12 +2617,19 @@ bool MainWindow::AnalyzeVerticalLayout()
         return false;
     }
 
-    QApplication::setOverrideCursor(Qt::WaitCursor);
-    BuiltinPlugins::VerticalToHorizontalConverter converter(m_Book.data());
+    const auto book = m_Book;
+    const auto dispatch = BookTaskProgress::forWindow(this, tr("Analyzing layout"));
+    BuiltinPlugins::VerticalToHorizontalConverter converter(book.data(),
+        [&](const BuiltinPlugins::BookTask::Work &work) {
+            return book == m_Book && dispatch(work) && book == m_Book;
+        });
     const BuiltinPlugins::VerticalToHorizontalConverter::Analysis analysis =
         converter.analyze(BuiltinPlugins::VerticalCssTransformer::Options());
-    QApplication::restoreOverrideCursor();
 
+    if (!analysis.ok) {
+        ShowMessageOnStatusBar(analysis.reasons.join(QStringLiteral(" ")));
+        return false;
+    }
     QList<ValidationResult> results;
     results << ValidationResult(ValidationResult::ResType_Info, QString(), -1, -1,
                                 tr("Vertical layout analysis: EPUB %1 / languages [%2] / page-progression %3 / "
@@ -2686,10 +2693,13 @@ bool MainWindow::ConvertVerticalLayoutDirection(bool to_horizontal)
         ? BuiltinPlugins::VerticalCssTransformer::ConversionDirection::VerticalToHorizontal
         : BuiltinPlugins::VerticalCssTransformer::ConversionDirection::HorizontalToVertical;
 
-    QApplication::setOverrideCursor(Qt::WaitCursor);
-    BuiltinPlugins::VerticalToHorizontalConverter converter(m_Book.data());
+    const auto book = m_Book;
+    const auto dispatch = BookTaskProgress::forWindow(this, tr("Analyzing layout"));
+    BuiltinPlugins::VerticalToHorizontalConverter converter(book.data(),
+        [&](const BuiltinPlugins::BookTask::Work &work) {
+            return book == m_Book && dispatch(work) && book == m_Book;
+        });
     const BuiltinPlugins::VerticalToHorizontalConverter::Analysis analysis = converter.analyze(options);
-    QApplication::restoreOverrideCursor();
 
     if (!analysis.ok) {
         m_ValidationResultsView->LoadResults(QList<ValidationResult>()

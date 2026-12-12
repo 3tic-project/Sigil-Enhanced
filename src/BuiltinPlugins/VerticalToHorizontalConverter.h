@@ -16,6 +16,8 @@
 #define VERTICALTOHORIZONTALCONVERTER_H
 
 #include <QList>
+#include <QHash>
+#include "BuiltinPlugins/BookTask.h"
 #include <QString>
 #include <QStringList>
 
@@ -93,7 +95,7 @@ public:
         Analysis after;
     };
 
-    explicit VerticalToHorizontalConverter(Book* book);
+    explicit VerticalToHorizontalConverter(Book* book, BookTask::Dispatcher dispatch = {});
 
     Analysis analyze(const Options& options) const;
     Result convert(const Options& options);
@@ -110,7 +112,23 @@ private:
         QStringList reasons;
     };
 
-    PageContext analyzePage(TextResource* resource,
+    struct Snapshot {
+        QString opfPath;
+        QString opfSource;
+        QHash<QString, QString> css;
+        QStringList paths;
+        QHash<QString, QString> pages;
+        QHash<QString, QString> identifiers;
+        bool operator==(const Snapshot &other) const
+        {
+            return opfPath == other.opfPath && opfSource == other.opfSource && css == other.css
+                && paths == other.paths && pages == other.pages && identifiers == other.identifiers;
+        }
+    };
+    Snapshot capture(const Options &options) const;
+    Analysis analyzeSnapshot(const Snapshot &snapshot, const Options &options,
+                             const BookTask::Progress &progress) const;
+    PageContext analyzePage(const QString &source,
                             const QString& bookpath,
                             const QHash<QString, QString>& cssTextCache,
                             const Analysis& bookLevel,
@@ -129,6 +147,7 @@ private:
                    const QString& message) const;
 
     Book* m_Book;
+    BookTask::Dispatcher m_dispatch;
 };
 
 }

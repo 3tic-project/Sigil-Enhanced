@@ -1,5 +1,12 @@
 // Linked against the application objects so these exercise the actual INI,
 // resource, Hunspell and PCRE2 implementations.
+#include "EmbedPython/EmbeddedPython.h"
+#include "MainUI/MainApplication.h"
+#include "BookManipulation/FolderKeeper.h"
+#include "Importers/ImportEPUB.h"
+#include "ResourceObjects/HTMLResource.h"
+#include "ResourceObjects/OPFResource.h"
+#include "BuiltinPlugins/VerticalToHorizontalConverter.h"
 #include <QApplication>
 #include <QDir>
 #include <QFile>
@@ -242,13 +249,51 @@ void taskCancellation()
         if (progress(0, 1)) staged = 400;
     }) && staged == 400, "A cancelled job contaminated the next run");
 }
+
+void layoutConversion(Book *book)
+{
+    using Converter = BuiltinPlugins::VerticalToHorizontalConverter;
+    auto *page = qobject_cast<HTMLResource *>(book->GetFolderKeeper()->GetResourceByBookPath("OEBPS/a.xhtml"));
+    require(page, "Missing EPUB chapter");
+    const QString source = QStringLiteral(
+        "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Chapter</title>"
+        "<style>html { writing-mode: vertical-rl; }</style></head><body><p>")
+        + QString("Original paragraph ").repeated(100) + "</p></body></html>";
+    page->SetText(source);
+    const auto dispatch = BookTaskProgress::forWindow(nullptr, "Layout");
+    Converter converter(book, dispatch);
+    Converter::Options options;
+    options.selectedBookPaths << "OEBPS/a.xhtml";
+    options.updatePageProgression = false;
+    options.dryRun = true;
+    const auto preview = converter.convert(options);
+    require(preview.ok && !preview.changedBookPaths.isEmpty() && page->GetText() == source,
+            "Layout preflight failed or wrote to the book");
+    options.dryRun = false;
+    int stage = 0;
+    Converter cancel(book, [&](const BuiltinPlugins::BookTask::Work &work) {
+        return dispatch(work) && ++stage < 2;
+    });
+    require(!cancel.convert(options).ok && page->GetText() == source, "Cancelled layout changed text");
+    Converter stale(book, [&](const BuiltinPlugins::BookTask::Work &work) {
+        const bool done = dispatch(work);
+        page->SetText(source + " ");
+        return done;
+    });
+    require(!stale.convert(options).ok && page->GetText() == source + " ", "Stale layout overwrote text");
+    page->SetText(source);
+    const auto result = converter.convert(options);
+    require(result.ok && result.modified && page->GetText() != source, "Layout conversion did not apply");
+    page->GetTextDocumentForWriting().undo();
+    require(page->GetText() == source, "Layout conversion lost undo history");
+}
 }
 
 int main(int argc, char **argv)
 {
     QTemporaryDir scratch;
     if (!scratch.isValid() || qEnvironmentVariableIsEmpty("SIGIL_PREFS_DIR")) return 2;
-    QApplication app(argc, argv);
+    MainApplication app(argc, argv);
     try {
         settingsScopes(scratch.path());
         lazyText(scratch.path());
@@ -257,6 +302,16 @@ int main(int argc, char **argv)
         searches(scratch.path());
         watchedFiles(scratch.path());
         taskCancellation();
+        require(argc == 3, "Expected root and disposable fixture");
+        const QString root = QString::fromLocal8Bit(argv[1]);
+        auto &python = EmbeddedPython::instance();
+        python.addToPythonSysPath(qEnvironmentVariable("SIGIL_TEST_PYTHON_ROOT"));
+        python.addToPythonSysPath(root + "/src/Resource_Files/plugin_launchers/python");
+        python.addToPythonSysPath(root + "/src/Resource_Files/python3lib");
+        SettingsStore().setCleanOn(0);
+        ImportEPUB importer(QString::fromLocal8Bit(argv[2]));
+        const auto book = importer.GetBook();
+        layoutConversion(book.data());
     } catch (const std::exception &error) {
         qCritical("%s", error.what());
         return 1;
