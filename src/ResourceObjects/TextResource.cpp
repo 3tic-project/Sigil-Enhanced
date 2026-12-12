@@ -36,12 +36,10 @@ TextResource::TextResource(const QString &mainfolder, const QString &fullfilepat
     :
     Resource(mainfolder, fullfilepath, parent),
     m_CacheInUse(false),
-    m_TextDocument(new TextDocument(this)),
+    m_TextDocument(nullptr),
     m_IsLoaded(false),
     m_BookSaveBaselineSet(false)
 {
-    m_TextDocument->setDocumentLayout(new QPlainTextDocumentLayout(m_TextDocument));
-    connect(m_TextDocument, SIGNAL(contentsChanged()), this, SIGNAL(Modified()));
 }
 
 
@@ -49,7 +47,7 @@ QString TextResource::GetText() const
 {
     QMutexLocker locker(&m_CacheAccessMutex);
 
-    if (m_CacheInUse) {
+    if (!m_TextDocument || m_CacheInUse) {
         return m_Cache;
     }
 
@@ -70,6 +68,7 @@ void TextResource::SetText(const QString &text)
     // when we return to the GUI thread. The single-shot timer makes sure
     // of that.
     if (QThread::currentThread() == QApplication::instance()->thread()) {
+        QMutexLocker locker(&m_CacheAccessMutex);
         SetTextInternal(text);
     } else {
         QMutexLocker locker(&m_CacheAccessMutex);
@@ -86,7 +85,8 @@ void TextResource::SetText(const QString &text)
 void TextResource::SetTextAsUndoableEdit(const QString &text)
 {
     Q_ASSERT(QThread::currentThread() == QApplication::instance()->thread());
-    Q_ASSERT(m_TextDocument);
+    QMutexLocker locker(&m_CacheAccessMutex);
+    GetTextDocumentForWriting();
 
     if (!m_BookSaveBaselineSet) {
         m_BookSaveBaseline = m_TextDocument->toText();
@@ -100,7 +100,20 @@ void TextResource::SetTextAsUndoableEdit(const QString &text)
 
 TextDocument& TextResource::GetTextDocumentForWriting()
 {
-    Q_ASSERT(m_TextDocument);
+    Q_ASSERT(QThread::currentThread() == thread());
+    QMutexLocker locker(&m_CacheAccessMutex);
+    // An editor can open before the queued import/update callback runs.
+    // Drain it first so it cannot subsequently erase an edit or its undo stack.
+    if (m_CacheInUse) DelayedUpdateToTextDocument();
+
+    if (!m_TextDocument) {
+        m_TextDocument = new TextDocument(this);
+        m_TextDocument->setDocumentLayout(new QPlainTextDocumentLayout(m_TextDocument));
+        m_TextDocument->setPlainText(m_Cache);
+        m_TextDocument->setModified(false);
+        m_Cache.clear();
+        connect(m_TextDocument, &QTextDocument::contentsChanged, this, &Resource::Modified);
+    }
     return *m_TextDocument;
 }
 
@@ -110,6 +123,7 @@ void TextResource::SaveToDisk(bool book_wide_save)
     {
         QWriteLocker locker(&GetLock());
 
+        QMutexLocker cache_locker(&m_CacheAccessMutex);
         if (!m_CacheInUse && !m_IsLoaded) {
             return;
         }
@@ -123,11 +137,7 @@ void TextResource::SaveToDisk(bool book_wide_save)
             return;
         }
 
-        if (m_CacheInUse) {
-            Utility::WriteUnicodeTextFile(m_Cache, GetFullPath());
-        } else {
-            Utility::WriteUnicodeTextFile(GetText(), GetFullPath());
-        }
+        Utility::WriteUnicodeTextFile(GetText(), GetFullPath());
     }
 
     FinishSaveToDisk(book_wide_save);
@@ -139,7 +149,9 @@ void TextResource::FinishSaveToDisk(bool book_wide_save)
         emit ResourceUpdatedOnDisk();
     }
 
-    m_TextDocument->setModified(false);
+    if (m_TextDocument && QThread::currentThread() == thread()) {
+        m_TextDocument->setModified(false);
+    }
     Resource::SaveToDisk(book_wide_save);
 }
 
@@ -167,15 +179,9 @@ void TextResource::InitialLoad()
       * it had been opened in a tab first.
       */
     QWriteLocker locker(&GetLock());
-    Q_ASSERT(m_TextDocument);
-
-    bool pending_cached_text = false;
-    {
-        QMutexLocker cache_locker(&m_CacheAccessMutex);
-        pending_cached_text = m_CacheInUse;
-    }
-    if (!pending_cached_text && m_TextDocument->isEmpty()
-        && QFile::exists(GetFullPath())) {
+    QMutexLocker cache_locker(&m_CacheAccessMutex);
+    // A loaded empty string is intentional. Never resurrect old disk text.
+    if (!m_CacheInUse && !m_IsLoaded && QFile::exists(GetFullPath())) {
         // Loading an existing file is not an edit. In particular, do not notify
         // an attached editor while its document and preview state are being
         // initialized.
@@ -220,40 +226,60 @@ void TextResource::DelayedUpdateToTextDocument()
         return;
     }
 
-    SetTextInternal(m_Cache);
+    const QString pending = m_Cache;
+    SetTextInternal(pending);
 }
 
 
 void TextResource::SetTextInternal(const QString &text)
 {
+    const bool wasLoaded = m_IsLoaded;
+    m_IsLoaded = true;
+    m_CacheInUse = false;
+    if (!m_TextDocument) {
+        // Match QTextDocument::setPlainText + TextDocument::toText, including
+        // its line separators but preserving NBSP. The baseline shares storage.
+        m_Cache = text;
+        if (m_Cache.contains('\r')) {
+            m_Cache.replace("\r\n", "\n").replace('\r', '\n');
+        }
+        for (const auto separator : {0x2028, 0x2029, 0xfdd0, 0xfdd1}) {
+            if (m_Cache.contains(QChar(separator))) m_Cache.replace(QChar(separator), '\n');
+        }
+        if (!m_BookSaveBaselineSet) {
+            m_BookSaveBaseline = m_Cache;
+            m_BookSaveBaselineSet = true;
+        }
+        if (wasLoaded) emit Modified();
+        return;
+    }
+    m_Cache.clear();
     if (!m_BookSaveBaselineSet) {
         m_BookSaveBaseline = text;
         m_BookSaveBaselineSet = true;
     }
     m_TextDocument->setPlainText(text);
     m_TextDocument->setModified(false);
-    // Our resource has now been loaded with some text
-    m_IsLoaded = true;
-    m_CacheInUse = false;
-    // Clear anything left in the cache
-    // m_Cache = "";
 }
 
 bool TextResource::IsLoaded()
 {
-    return m_IsLoaded;
+    QMutexLocker locker(&m_CacheAccessMutex);
+    return m_IsLoaded || m_CacheInUse;
 }
 
 bool TextResource::HasChangesSinceBookSave() const
 {
+    QMutexLocker locker(&m_CacheAccessMutex);
     if (!m_BookSaveBaselineSet) {
-        return m_TextDocument->isModified();
+        return m_TextDocument && m_TextDocument->isModified();
     }
     return GetText() != m_BookSaveBaseline;
 }
 
 void TextResource::ResetBookSaveBaseline()
 {
+    QMutexLocker locker(&m_CacheAccessMutex);
     if (!m_IsLoaded && !m_CacheInUse) {
         m_BookSaveBaseline.clear();
         m_BookSaveBaselineSet = false;

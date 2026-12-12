@@ -70,7 +70,7 @@ public:
 
     /**
      * Returns a reference to the QTextDocument that can be read and written to
-     * in consumers. If you need just read access, use GetTextDocumentForReading().
+     * in consumers. Read-only consumers should use GetText() to avoid layout.
      *
      * @warning Make sure to get a write lock externally before calling this function!
      *
@@ -128,7 +128,7 @@ private:
     bool m_CacheInUse;
 
     /**
-     * The cached text used when threads are in use. @see SetText() internals.
+     * Plain text before the first edit, or a pending worker update.
      */
     QString m_Cache;
 
@@ -140,7 +140,7 @@ private:
     mutable QRecursiveMutex m_CacheAccessMutex;
 
     /**
-     * The syntax colored cache of the TextResource text content.
+     * Allocated on first edit and retained to preserve document identity and undo.
      */
     TextDocument *m_TextDocument;
 

@@ -9,6 +9,8 @@
 
 #include "Misc/SettingsStore.h"
 
+#include "ResourceObjects/TextResource.h"
+
 namespace {
 void require(bool ok, const char *message)
 {
@@ -58,6 +60,40 @@ void settingsScopes(const QString &root)
         require(settings.value("outer/item") == 12, "Repeated read failed");
     }
 }
+
+void lazyText(const QString &root)
+{
+    QObject book;
+    for (int i = 0; i < 500; ++i) {
+        auto *resource = new TextResource(root, root + "/" + QString::number(i), &book);
+        resource->SetText(QStringLiteral("first\r\nsecond\u00a0\u2028last"));
+        require(resource->GetText() == QStringLiteral("first\nsecond\u00a0\nlast"), "Lazy text normalization");
+        require(!resource->HasChangesSinceBookSave(), "Loaded text marked dirty");
+    }
+    require(book.findChildren<TextDocument *>().isEmpty(), "Read-only chapters allocated editor documents");
+    TextResource resource(root, root + "/lazy.txt");
+    auto load = std::async(std::launch::async, [&] { resource.SetText("pending"); });
+    load.get();
+    require(resource.IsLoaded() && resource.GetText() == "pending", "Lost pending import");
+    resource.SetTextAsUndoableEdit("edited");
+    QCoreApplication::sendPostedEvents(&resource);
+    auto &doc = resource.GetTextDocumentForWriting();
+    require(resource.GetText() == "edited" && doc.isUndoAvailable(), "Delayed import erased edit");
+    doc.undo();
+    require(resource.GetText() == "pending" && !resource.HasChangesSinceBookSave(), "Undo lost baseline");
+    resource.SaveToDisk(true);
+    resource.SetText("");
+    resource.InitialLoad();
+    require(resource.GetText().isEmpty(), "Reload resurrected cleared content");
+    TextResource saved(root, root + "/lazy.txt");
+    saved.InitialLoad();
+    require(saved.GetText() == "pending" && !saved.findChild<TextDocument *>(), "Lazy disk load failed");
+    saved.SetText("updated");
+    saved.SaveToDisk(true);
+    TextResource reopened(root, root + "/lazy.txt");
+    reopened.InitialLoad();
+    require(reopened.GetText() == "updated", "Unopened edit not saved");
+}
 }
 
 int main(int argc, char **argv)
@@ -67,6 +103,7 @@ int main(int argc, char **argv)
     QApplication app(argc, argv);
     try {
         settingsScopes(scratch.path());
+        lazyText(scratch.path());
     } catch (const std::exception &error) {
         qCritical("%s", error.what());
         return 1;
