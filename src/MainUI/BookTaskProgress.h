@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QDebug>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QEventLoop>
@@ -54,14 +55,20 @@ inline BuiltinPlugins::BookTask::Dispatcher forWindow(QWidget *parent, const QSt
         // the book window while the worker owns the stage.
         QTimer::singleShot(200, &wait, &QEventLoop::quit);
         if (!watcher.isFinished()) wait.exec(QEventLoop::ExcludeUserInputEvents);
-        if (!watcher.isFinished() && dialog.exec() != QDialog::Accepted) {
+        const bool accepted = watcher.isFinished() || dialog.exec() == QDialog::Accepted;
+        if (!accepted) {
             watcher.cancel();
             if (!watcher.isFinished()) wait.exec(QEventLoop::ExcludeUserInputEvents);
         }
         // An application quit can also break a nested loop. Never return
         // with the worker still referencing the caller's staging buffers.
-        watcher.waitForFinished();
-        return !watcher.isCanceled();
+        try {
+            watcher.waitForFinished();
+        } catch (const std::exception &error) {
+            qWarning() << "Book task failed:" << error.what();
+            return false;
+        }
+        return accepted && !watcher.isCanceled();
     };
 }
 

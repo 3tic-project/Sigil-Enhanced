@@ -282,10 +282,10 @@ struct ParagraphSource {
     QString text;
 };
 
-bool ParagraphSourcesMatch(const QList<ParagraphSource> &sources)
+bool ParagraphSourcesMatch(FolderKeeper *keeper, const QList<ParagraphSource> &sources)
 {
     for (const auto &source : sources) {
-        if (!source.resource || source.resource->GetRelativePath() != source.bookpath
+        if (!source.resource || keeper->GetResourceByBookPathNoThrow(source.bookpath) != source.resource
             || source.resource->GetText() != source.text) return false;
     }
     return true;
@@ -319,7 +319,7 @@ struct ParagraphBatch {
                 }
             }
         });
-        return completed && ParagraphSourcesMatch(sources);
+        return completed;
     }
 };
 
@@ -1363,7 +1363,7 @@ bool MainWindow::AnalyzeBrParagraphs()
     const auto book = m_Book;
     ParagraphBatch<BuiltinPlugins::BrParagraphNormalizer> batch;
     if (!batch.prepare(this, book->GetFolderKeeper()->GetResourceTypeList<HTMLResource>(true), false)
-        || m_Book != book) {
+        || m_Book != book || !ParagraphSourcesMatch(book->GetFolderKeeper(), batch.sources)) {
         ShowMessageOnStatusBar(QObject::tr("The task was cancelled or the book changed. No files were updated."));
         return false;
     }
@@ -1524,7 +1524,7 @@ bool MainWindow::NormalizeAllBrParagraphs()
     const auto book = m_Book;
     ParagraphBatch<BuiltinPlugins::BrParagraphNormalizer> batch;
     if (!batch.prepare(this, book->GetFolderKeeper()->GetResourceTypeList<HTMLResource>(true), true)
-        || m_Book != book) {
+        || m_Book != book || !ParagraphSourcesMatch(book->GetFolderKeeper(), batch.sources)) {
         ShowMessageOnStatusBar(QObject::tr("The task was cancelled or the book changed. No files were updated."));
         return false;
     }
@@ -1581,7 +1581,7 @@ bool MainWindow::NormalizeAllBrParagraphs()
     }
 
     ShowMessageOnStatusBar(tr("Creating checkpoint before BR paragraph normalization..."));
-    if (book != m_Book || !ParagraphSourcesMatch(batch.sources)) {
+    if (book != m_Book || !ParagraphSourcesMatch(book->GetFolderKeeper(), batch.sources)) {
         ShowMessageOnStatusBar(QObject::tr("The task was cancelled or the book changed. No files were updated."));
         return false;
     }
@@ -1596,7 +1596,7 @@ bool MainWindow::NormalizeAllBrParagraphs()
     results << ValidationResult(ValidationResult::ResType_Info, QString(), -1, -1,
                                 tr("BR paragraph normalization: checkpoint saved before batch changes. Use Checkpoints to restore; batch resource writes are not available in Code View undo."));
 
-    if (book != m_Book || !ParagraphSourcesMatch(batch.sources)) {
+    if (book != m_Book || !ParagraphSourcesMatch(book->GetFolderKeeper(), batch.sources)) {
         ShowMessageOnStatusBar(QObject::tr("The task was cancelled or the book changed. No files were updated."));
         return false;
     }
@@ -1682,7 +1682,7 @@ bool MainWindow::AnalyzeKfxParagraphs()
     const auto book = m_Book;
     ParagraphBatch<BuiltinPlugins::KfxParagraphNormalizer> batch;
     if (!batch.prepare(this, book->GetFolderKeeper()->GetResourceTypeList<HTMLResource>(true), false)
-        || m_Book != book) {
+        || m_Book != book || !ParagraphSourcesMatch(book->GetFolderKeeper(), batch.sources)) {
         ShowMessageOnStatusBar(QObject::tr("The task was cancelled or the book changed. No files were updated."));
         return false;
     }
@@ -1850,7 +1850,7 @@ bool MainWindow::NormalizeAllKfxParagraphs()
     const auto book = m_Book;
     ParagraphBatch<BuiltinPlugins::KfxParagraphNormalizer> batch;
     if (!batch.prepare(this, book->GetFolderKeeper()->GetResourceTypeList<HTMLResource>(true), true)
-        || m_Book != book) {
+        || m_Book != book || !ParagraphSourcesMatch(book->GetFolderKeeper(), batch.sources)) {
         ShowMessageOnStatusBar(QObject::tr("The task was cancelled or the book changed. No files were updated."));
         return false;
     }
@@ -1916,7 +1916,7 @@ bool MainWindow::NormalizeAllKfxParagraphs()
     }
 
     ShowMessageOnStatusBar(tr("Creating checkpoint before KFX paragraph normalization..."));
-    if (book != m_Book || !ParagraphSourcesMatch(batch.sources)) {
+    if (book != m_Book || !ParagraphSourcesMatch(book->GetFolderKeeper(), batch.sources)) {
         ShowMessageOnStatusBar(QObject::tr("The task was cancelled or the book changed. No files were updated."));
         return false;
     }
@@ -1931,7 +1931,7 @@ bool MainWindow::NormalizeAllKfxParagraphs()
     results << ValidationResult(ValidationResult::ResType_Info, QString(), -1, -1,
                                 tr("KFX paragraph normalization: checkpoint saved before batch changes. Use Checkpoints to restore; batch resource writes are not available in Code View undo."));
 
-    if (book != m_Book || !ParagraphSourcesMatch(batch.sources)) {
+    if (book != m_Book || !ParagraphSourcesMatch(book->GetFolderKeeper(), batch.sources)) {
         ShowMessageOnStatusBar(QObject::tr("The task was cancelled or the book changed. No files were updated."));
         return false;
     }
@@ -2020,7 +2020,7 @@ bool MainWindow::AnalyzeBookLiveParagraphs()
     const auto book = m_Book;
     ParagraphBatch<BuiltinPlugins::BookLiveParagraphNormalizer> batch;
     if (!batch.prepare(this, book->GetFolderKeeper()->GetResourceTypeList<HTMLResource>(true), false)
-        || m_Book != book) {
+        || m_Book != book || !ParagraphSourcesMatch(book->GetFolderKeeper(), batch.sources)) {
         ShowMessageOnStatusBar(QObject::tr("The task was cancelled or the book changed. No files were updated."));
         return false;
     }
@@ -2189,7 +2189,7 @@ bool MainWindow::NormalizeAllBookLiveParagraphs()
     const auto book = m_Book;
     ParagraphBatch<BuiltinPlugins::BookLiveParagraphNormalizer> batch;
     if (!batch.prepare(this, book->GetFolderKeeper()->GetResourceTypeList<HTMLResource>(true), true)
-        || m_Book != book) {
+        || m_Book != book || !ParagraphSourcesMatch(book->GetFolderKeeper(), batch.sources)) {
         ShowMessageOnStatusBar(QObject::tr("The task was cancelled or the book changed. No files were updated."));
         return false;
     }
@@ -2258,7 +2258,7 @@ bool MainWindow::NormalizeAllBookLiveParagraphs()
     }
 
     ShowMessageOnStatusBar(tr("Creating checkpoint before BookLive paragraph normalization..."));
-    if (book != m_Book || !ParagraphSourcesMatch(batch.sources)) {
+    if (book != m_Book || !ParagraphSourcesMatch(book->GetFolderKeeper(), batch.sources)) {
         ShowMessageOnStatusBar(QObject::tr("The task was cancelled or the book changed. No files were updated."));
         return false;
     }
@@ -2276,7 +2276,7 @@ bool MainWindow::NormalizeAllBookLiveParagraphs()
         tr("BookLive paragraph normalization: checkpoint saved before batch changes. Use Checkpoints "
            "to restore; batch resource writes are not available in Code View undo."));
 
-    if (book != m_Book || !ParagraphSourcesMatch(batch.sources)) {
+    if (book != m_Book || !ParagraphSourcesMatch(book->GetFolderKeeper(), batch.sources)) {
         ShowMessageOnStatusBar(QObject::tr("The task was cancelled or the book changed. No files were updated."));
         return false;
     }
@@ -2361,6 +2361,7 @@ bool MainWindow::RunCmoaParagraphNormalization(bool prefer_current, bool analysi
         return false;
     }
 
+    const auto book = m_Book;
     SaveTabData();
     ContentTab* current_tab = GetCurrentContentTab();
     HTMLResource* current_resource = current_tab
@@ -2422,9 +2423,20 @@ bool MainWindow::RunCmoaParagraphNormalization(bool prefer_current, bool analysi
     }
     const QVector<DivPlan::Input> inputs = CaptureDivInputs(
         targets, CaptureCssTexts(m_Book.data()));
+    // The preview, selection dialog and validation can each run an event loop.
+    // Resolve by book path before reusing any captured raw pointer.
+    const auto targetsMatch = [&] {
+        if (book != m_Book) return false;
+        for (const auto &input : inputs) {
+            auto *current = book->GetFolderKeeper()->GetResourceByBookPathNoThrow(input.resourceId);
+            auto *target = resources_by_path.value(input.resourceId);
+            if (!target || current != target || target->GetText() != input.text) return false;
+        }
+        return true;
+    };
     DivPlan::Result preview_plan = BuildCmoaPlanWithProgress(
         this, inputs, options, tr("Analyzing Cmoa paragraph structure..."));
-    if (preview_plan.cancelled) {
+    if (preview_plan.cancelled || !targetsMatch()) {
         ShowMessageOnStatusBar(tr("Cmoa paragraph analysis cancelled. No files were changed."));
         return false;
     }
@@ -2446,7 +2458,7 @@ bool MainWindow::RunCmoaParagraphNormalization(bool prefer_current, bool analysi
             : tr("No auto-safe Cmoa paragraph changes were found."));
         return preview_plan.ok;
     }
-    if (preview_result != QDialog::Accepted) {
+    if (preview_result != QDialog::Accepted || !targetsMatch()) {
         ShowMessageOnStatusBar(tr("Cmoa paragraph normalization cancelled. No files were changed."));
         return false;
     }
@@ -2468,7 +2480,7 @@ bool MainWindow::RunCmoaParagraphNormalization(bool prefer_current, bool analysi
         selected_targets, CaptureCssTexts(m_Book.data()));
     DivPlan::Result commit_plan = BuildCmoaPlanWithProgress(
         this, selected_inputs, options, tr("Validating selected Cmoa paragraph changes..."));
-    if (commit_plan.cancelled) {
+    if (commit_plan.cancelled || !targetsMatch()) {
         ShowMessageOnStatusBar(tr("Cmoa paragraph validation cancelled. No files were changed."));
         return false;
     }
@@ -2570,8 +2582,17 @@ bool MainWindow::RunBookLiveCompatibilityAutomation()
 
     const QVector<DivPlan::Input> inputs = CaptureDivInputs(
         targets, QHash<QString, QString>());
-    DivPlan::Result plan = DivPlan::build(
-        inputs, DivOptions::bookLiveCompatibility());
+    const auto book = m_Book;
+    const auto dispatch = BookTaskProgress::forWindow(this, QObject::tr("Analyzing paragraphs"));
+    DivPlan::Result plan;
+    if (!dispatch([&](const BuiltinPlugins::BookTask::Progress &progress) {
+            plan = DivPlan::build(inputs, DivOptions::bookLiveCompatibility(), progress);
+        }) || plan.cancelled || book != m_Book) return false;
+    for (const auto &input : inputs) {
+        auto *current = book->GetFolderKeeper()->GetResourceByBookPathNoThrow(input.resourceId);
+        auto *target = html_resources.value(input.resourceId);
+        if (!target || current != target || target->GetText() != input.text) return false;
+    }
     QList<ValidationResult> results;
     AppendDivPlanResults(plan, results);
     if (!plan.ok || plan.applyFiles == 0) {
