@@ -24,7 +24,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QRegularExpression>
-#include <QSaveFile>
+#include <QTemporaryFile>
 #include <QSet>
 #include <QStringDecoder>
 
@@ -330,6 +330,14 @@ SafeArchiveExtractor::Result SafeArchiveExtractor::extract(
         if (!nameValid || rawPath.size() > limits.maxPathLength) {
             return fail(Error::InvalidPath, rawPath);
         }
+        if (limits.enforceEpubRules) {
+            if (info.compression_method != 0 && info.compression_method != Z_DEFLATED) {
+                return fail(Error::UnsupportedCompression, rawPath);
+            }
+            if (rawPath.section('/', -1).size() > 255) {
+                return fail(Error::FileNameTooLong, rawPath);
+            }
+        }
         QString targetPath;
         QString relativePath;
         if (!safeArchivePath(destinationRoot, rawPath, &targetPath, &relativePath) ||
@@ -397,9 +405,10 @@ SafeArchiveExtractor::Result SafeArchiveExtractor::extract(
             return fail(Error::CorruptArchive, relativePath);
         }
 
-        QSaveFile output(targetPath);
-        output.setDirectWriteFallback(false);
-        if (!output.open(QIODevice::WriteOnly)) {
+        // QSaveFile appends a suffix to the target name, which can exceed
+        // the filesystem limit for a valid 255-character EPUB file name.
+        QTemporaryFile output(QFileInfo(targetPath).dir().filePath(".sigil-XXXXXX"));
+        if (!output.open()) {
             unzCloseCurrentFile(archive.get());
             return fail(Error::CannotWriteFile, relativePath);
         }
@@ -409,25 +418,25 @@ SafeArchiveExtractor::Result SafeArchiveExtractor::extract(
         quint64 fileBytes = 0;
         while ((bytesRead = unzReadCurrentFile(archive.get(), buffer, sizeof(buffer))) > 0) {
             if (cancelled && cancelled()) {
-                output.cancelWriting();
+                output.remove();
                 unzCloseCurrentFile(archive.get());
                 return fail(Error::Cancelled, relativePath);
             }
             const quint64 chunk = static_cast<quint64>(bytesRead);
             if (fileBytes > limits.maxSingleFileBytes ||
                 chunk > limits.maxSingleFileBytes - fileBytes) {
-                output.cancelWriting();
+                output.remove();
                 unzCloseCurrentFile(archive.get());
                 return fail(Error::SingleFileLimit, relativePath);
             }
             if (result.totalBytes > effectiveTotalBudget ||
                 chunk > effectiveTotalBudget - result.totalBytes) {
-                output.cancelWriting();
+                output.remove();
                 unzCloseCurrentFile(archive.get());
                 return fail(Error::TotalSizeLimit, relativePath);
             }
             if (output.write(buffer, bytesRead) != bytesRead) {
-                output.cancelWriting();
+                output.remove();
                 unzCloseCurrentFile(archive.get());
                 return fail(Error::CannotWriteFile, relativePath);
             }
@@ -437,12 +446,14 @@ SafeArchiveExtractor::Result SafeArchiveExtractor::extract(
 
         const int closeStatus = unzCloseCurrentFile(archive.get());
         if (bytesRead < 0 || closeStatus != UNZ_OK || fileBytes != extracted.uncompressedSize) {
-            output.cancelWriting();
+            output.remove();
             return fail(Error::CorruptArchive, relativePath);
         }
-        if (!output.commit()) {
+        if (!output.flush() || !output.rename(targetPath)) {
+            output.remove();
             return fail(Error::CannotWriteFile, relativePath);
         }
+        output.setAutoRemove(false);
         createdFiles.append(targetPath);
         QFile::setPermissions(targetPath,
                               QFileDevice::ReadOwner | QFileDevice::WriteOwner |
@@ -468,6 +479,8 @@ QString SafeArchiveExtractor::errorMessage(const Result& result)
     case Error::CannotOpenArchive: message = tr("Cannot open archive"); break;
     case Error::InvalidDestination: message = tr("Invalid extraction destination"); break;
     case Error::InvalidPath: message = tr("Unsafe archive path"); break;
+    case Error::UnsupportedCompression: message = tr("Unsupported EPUB compression method"); break;
+    case Error::FileNameTooLong: message = tr("EPUB file name exceeds 255 characters"); break;
     case Error::DuplicatePath: message = tr("Duplicate archive path"); break;
     case Error::SymbolicLink: message = tr("Archive links are not allowed"); break;
     case Error::EntryCountLimit: message = tr("Archive file-count limit exceeded"); break;

@@ -24619,6 +24619,21 @@ Line: %1 Column %2 - %3</source>
         <source>Invalid NCX file: %1</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <location filename="../../Importers/ImportEPUB.cpp" line="162"/>
+        <source>The OPF manifest contains file paths that do not exist in the epub.  You should edit your OPF file&apos;s manifest to remove these files or add them back into the epub manually.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location filename="../../Importers/ImportEPUB.cpp" line="778"/>
+        <source>The OPF Manifest has an illegal Manifest entry for the OPF itself. For file &quot;%1&quot;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location filename="../../Importers/ImportEPUB.cpp" line="937"/>
+        <source>Sigil has created a new one for you from a template.</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>RERenamer</name>
@@ -26123,6 +26138,16 @@ valid for all selected files.
     <message>
         <location filename="../../Misc/SafeArchiveExtractor.cpp" line="480"/>
         <source>Archive extraction cancelled</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location filename="../../Misc/SafeArchiveExtractor.cpp" line="479"/>
+        <source>Unsupported EPUB compression method</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location filename="../../Misc/SafeArchiveExtractor.cpp" line="480"/>
+        <source>EPUB file name exceeds 255 characters</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
