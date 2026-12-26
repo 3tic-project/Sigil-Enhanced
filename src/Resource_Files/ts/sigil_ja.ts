@@ -22322,6 +22322,21 @@ Line: %1 Column %2 - %3</source>
         <source>Error Line: %1 Column %2 - %3</source>
         <translation>エラー（行 %1、列 %2）：%3</translation>
     </message>
+    <message>
+        <location filename="../../Importers/ImportEPUB.cpp" line="162"/>
+        <source>The OPF manifest contains file paths that do not exist in the epub.  You should edit your OPF file&apos;s manifest to remove these files or add them back into the epub manually.</source>
+        <translation>OPF マニフェストに EPUB 内に存在しないファイルのパスがあります。該当する項目を OPF マニフェストから削除するか、不足しているファイルを手動で EPUB に追加してください。</translation>
+    </message>
+    <message>
+        <location filename="../../Importers/ImportEPUB.cpp" line="778"/>
+        <source>The OPF Manifest has an illegal Manifest entry for the OPF itself. For file &quot;%1&quot;</source>
+        <translation>OPF ファイル「%1」自体が誤って OPF マニフェストに登録されています。</translation>
+    </message>
+    <message>
+        <location filename="../../Importers/ImportEPUB.cpp" line="937"/>
+        <source>Sigil has created a new one for you from a template.</source>
+        <translation>Sigil はテンプレートから新しいファイルを作成しました。</translation>
+    </message>
 </context>
 <context>
     <name>RERenamer</name>
@@ -22641,6 +22656,16 @@ valid for all selected files.
         <location filename="../../Misc/SafeArchiveExtractor.cpp" line="480"/>
         <source>Archive extraction cancelled</source>
         <translation>アーカイブ抽出がキャンセルされました</translation>
+    </message>
+    <message>
+        <location filename="../../Misc/SafeArchiveExtractor.cpp" line="479"/>
+        <source>Unsupported EPUB compression method</source>
+        <translation>サポートされていない EPUB 圧縮方式です</translation>
+    </message>
+    <message>
+        <location filename="../../Misc/SafeArchiveExtractor.cpp" line="480"/>
+        <source>EPUB file name exceeds 255 characters</source>
+        <translation>EPUB のファイル名が 255 文字を超えています</translation>
     </message>
 </context>
 <context>

@@ -28,6 +28,8 @@ for plugin_path in \
     ./bin/Sigil.app/Contents/PlugIns/imageformats/libqtiff.dylib \
     ./bin/Sigil.app/Contents/PlugIns/imageformats/libqwbmp.dylib \
     ./bin/Sigil.app/Contents/PlugIns/imageformats/libqwebp.dylib \
+    ./bin/Sigil.app/Contents/PlugIns/imageformats/libqavif.dylib \
+    ./bin/Sigil.app/Contents/PlugIns/imageformats/libqjpegxl6.dylib \
     ./bin/Sigil.app/Contents/PlugIns/networkinformation/libqscnetworkreachability.dylib \
     ./bin/Sigil.app/Contents/PlugIns/platforminputcontexts/libqtvirtualkeyboardplugin.dylib \
     ./bin/Sigil.app/Contents/PlugIns/platforms/libqcocoa.dylib \

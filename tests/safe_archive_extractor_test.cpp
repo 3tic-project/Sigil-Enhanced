@@ -186,6 +186,41 @@ bool testRepositoryArchives()
     return true;
 }
 
+bool testEpubEntryRules()
+{
+    SafeArchiveExtractor::Limits limits;
+    limits.enforceEpubRules = true;
+    QTemporaryDir workspace;
+    const QString name(255, QLatin1Char('a'));
+    if (!expect(extractEntries({{"OPS/" + name, "ok"}}, workspace, limits).ok,
+                "255-character EPUB file name rejected") ||
+        !expect(extractEntries({{"OPS/" + name + "b", "bad"}}, workspace, limits).error ==
+                    SafeArchiveExtractor::Error::FileNameTooLong,
+                "overlong EPUB file name not identified")) {
+        return false;
+    }
+
+    const QString path = QDir(workspace.path()).filePath("compression.epub");
+    QFile file(path);
+    if (!createArchive(path, {{"test.xhtml", "content"}}) || !file.open(QIODevice::ReadWrite)) {
+        return false;
+    }
+    // Set an unsupported compression method in the local and central headers.
+    QByteArray data = file.readAll();
+    const auto central = data.indexOf("PK\x01\x02");
+    if (central < 0 || central + 10 >= data.size()) {
+        return false;
+    }
+    data[8] = data[central + 10] = 99;
+    if (!file.seek(0) || file.write(data) != data.size()) {
+        return false;
+    }
+    file.close();
+    const auto result = SafeArchiveExtractor::extract(path, workspace.path(), limits);
+    return expect(result.error == SafeArchiveExtractor::Error::UnsupportedCompression,
+                  "unsupported EPUB compression method not identified");
+}
+
 bool testBudgets()
 {
     SafeArchiveExtractor::Limits limits;
@@ -319,6 +354,7 @@ int main(int argc, char* argv[])
                     testNormalPluginLayout() &&
                     testRepositoryArchives() &&
                     testPathRejectionAndCleanup() &&
+                    testEpubEntryRules() &&
                     testBudgets() &&
                     testDuplicateRejection() &&
                     testSymbolicLinkRejection() &&

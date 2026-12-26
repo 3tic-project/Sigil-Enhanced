@@ -94,6 +94,7 @@ ImportEPUB::ImportEPUB(const QString &fullfilepath)
 {
     // improve loading speed by unzipping directly into the FolderKeeper folder
     m_ExtractedFolderPath = m_Book->GetFolderKeeper()->GetFullPathToMainFolder();
+    m_MissingFromEpub = QStringList();
 }
 
 // Reads and parses the file
@@ -124,6 +125,7 @@ QSharedPointer<Book> ImportEPUB::GetBook(bool extract_metadata)
     // These mutate the m_Book object
     ReadOPF();
     AddObfuscatedButUndeclaredFonts(encrypted_files);
+    AddLocalMetadataLinkResourceNotInManifest();
     AddNonStandardAppleXML();
 
     m_Book->GetFolderKeeper()->SetGroupFolders(m_ManifestFilePaths, m_ManifestMediaTypes);
@@ -155,7 +157,12 @@ QSharedPointer<Book> ImportEPUB::GetBook(bool extract_metadata)
         AddLoadWarning(dupwarning);
     }
 
-    LoadFolderStructure();
+    bool success = LoadFolderStructure();
+    if (!success && !m_MissingFromEpub.isEmpty()) {
+        QString misswarning = QObject::tr("The OPF manifest contains file paths that do not exist in the epub.  You should edit your OPF file's manifest to remove these files or add them back into the epub manually.");
+        misswarning = misswarning + SEP + m_MissingFromEpub.join("\n");
+        AddLoadWarning(misswarning);
+    }
 
     const QList<Resource *> resources = m_Book->GetFolderKeeper()->GetResourceList();
 
@@ -361,6 +368,22 @@ void ImportEPUB::AddObfuscatedButUndeclaredFonts(const QHash<QString, QString> &
     }
 }
 
+void ImportEPUB::AddLocalMetadataLinkResourceNotInManifest()
+{
+   // Only add the path if it is not already included from the manifest
+   for(int i=0; i < m_MetadataLinkPaths.count(); i++) {
+       QString apath = m_MetadataLinkPaths.at(i);
+       // must do this unconditionally by epub spec for all hrefs
+       apath = apath.normalized(QString::NormalizationForm_C);
+       QString atype = m_MetadataLinkMTypes.at(i);
+       QMapIterator<QString, QString> valueSearch(m_Files);
+       if (!valueSearch.findNext(apath)) {
+           QString id = Utility::CreateUUID();
+           m_Files[ id ] = apath;
+           m_FileMimetypes[ id ] = atype;
+       }
+   }
+}
 
 // Another workaround for non-standard Apple files
 // At present it only handles com.apple.ibooks.display-options.xml, but any
@@ -419,8 +442,10 @@ void ImportEPUB::ProcessFontFiles(const QList<Resource *> &resources,
 
 void ImportEPUB::ExtractContainer()
 {
+    SafeArchiveExtractor::Limits limits;
+    limits.enforceEpubRules = true;
     const SafeArchiveExtractor::Result result =
-        SafeArchiveExtractor::extract(m_FullFilePath, m_ExtractedFolderPath);
+        SafeArchiveExtractor::extract(m_FullFilePath, m_ExtractedFolderPath, limits);
     if (!result.ok) {
         throw EPUBLoadParseError(
             QString(QObject::tr("Cannot unzip EPUB: %1"))
@@ -583,7 +608,7 @@ void ImportEPUB::ReadOPF()
         }
 
         // epub3 look for linked metadata resources that are included inside the epub 
-        // but that are not and must not be included in the manifest
+        // and defer adding them until we know which are already manifested.
         else if (section_child && parent == opf_namespace + "|metadata"
                  && namespace_uri == opf_namespace && name == "link") {
             ReadMetadataLinkElement(&opf_reader);
@@ -668,7 +693,14 @@ void ImportEPUB::ReadMetadataLinkElement(QXmlStreamReader *opf_reader)
     if (!href.isEmpty()) {
         QUrl url = QUrl(href);
         if (url.isRelative()) {
-            // we have a local unmanifested metadata file to handle
+            QDir opf_dir = QFileInfo(m_OPFFilePath).dir();
+            QString path = opf_dir.absolutePath() + "/" + url.path();
+            if (mtype.isEmpty()) {
+                QFileInfo fi(path);
+                QString ext = fi.suffix().toLower();
+                mtype = MediaTypes::instance().GetMediaTypeFromExtension(ext, "");
+            }
+            // we have a local potentially unmanifested metadata file to handle
             // attempt to map deprecated record types into proper media-types
             if (relation == "marc21xml-record") {
                 mtype = "application/marcxml+xml";
@@ -686,12 +718,10 @@ void ImportEPUB::ReadMetadataLinkElement(QXmlStreamReader *opf_reader)
                 if (props == "onix") mtype = "application/xml;onix";
                 if (props == "xmp") mtype = "application/xml;xmp";
             }
-            QDir opf_dir = QFileInfo(m_OPFFilePath).dir();
-            QString path = opf_dir.absolutePath() + "/" + url.path();
+            // store away and only add to epub if it does not already exist in the manifest
             if (QFile::exists(path)) {
-                QString id = Utility::CreateUUID();
-                m_Files[ id ]  = opf_dir.relativeFilePath(path);
-                m_FileMimetypes[ id ] = mtype;
+                m_MetadataLinkPaths <<  opf_dir.relativeFilePath(path);
+                m_MetadataLinkMTypes <<  mtype;
             }
         }
     }
@@ -739,6 +769,16 @@ void ImportEPUB::ReadManifestItemElement(QXmlStreamReader *opf_reader)
         const QString warning = apath + "\n     '" + type + "' -> '" + ext_mtype + "'";;
         AddMediaTypeWarning(warning);
         if (!ext_mtype.isEmpty()) type = ext_mtype;
+    }
+
+    // prevent loading an opf if incorrectly listed in the manifest
+    if (type == "application/oebps-package+xml") {
+        QString opf_file_path = file_full_path;
+        opf_file_path = opf_file_path.remove(0, m_ExtractedFolderPath.length() + 1);
+        const QString load_warning = QObject::tr("The OPF Manifest has an illegal Manifest entry for the OPF itself. For file \"%1\"").arg(QFileInfo(opf_file_path).fileName()) +
+            " - " + QObject::tr("You should edit your OPF file to remove this entry.");
+            AddLoadWarning(load_warning);
+            return;
     }
 
     if (!apath.isEmpty()) {
@@ -894,7 +934,7 @@ void ImportEPUB::LocateOrCreateNCX(const QString &ncx_id_on_spine)
     m_NCXNotInManifest = true;
 
     load_warning = QObject::tr("The OPF file does not contain an NCX file.") + "<br>" + 
-                               QObject::tr("Sigil has created a new one for you.");
+                               QObject::tr("Sigil has created a new one for you from a template.");
 
     m_NCXFilePath = QFileInfo(m_OPFFilePath).absolutePath() + "/toc.ncx";
 
@@ -971,7 +1011,8 @@ bool ImportEPUB::LoadFolderStructure()
     for (int i = 0; i < num_futures; ++i) {
         std::tuple<QString, QString> result = futures.at(i).result();
         if (std::get<0>(result) != std::get<1>(result)) {
-            qDebug() << "LoadFolderStructure Issue: " << std::get<0>(result) << std::get<1>(result);
+            m_MissingFromEpub << std::get<0>(result);
+            // qDebug() << "LoadFolderStructure Issue: " << std::get<0>(result) << std::get<1>(result);
             success = false;
         }
     }
@@ -1001,7 +1042,7 @@ std::tuple<QString, QString> ImportEPUB::LoadOneFile(const QString &path, const 
         QString newpath = resource->GetRelativePath();
         return std::make_tuple(currentpath, newpath);
     } catch (FileDoesNotExist&) {
-        return std::make_tuple(UPDATE_ERROR_STRING, UPDATE_ERROR_STRING);
+        return std::make_tuple(currentpath, UPDATE_ERROR_STRING + "-FileDoesNotExist");
     }
 }
 

@@ -21,6 +21,7 @@ public:
         quint64 maxCompressionRatio = 200;
         int maxPathDepth = 64;
         int maxPathLength = 1024;
+        bool enforceEpubRules = false;
     };
 
     struct Entry {
@@ -36,6 +37,8 @@ public:
         CannotOpenArchive,
         InvalidDestination,
         InvalidPath,
+        UnsupportedCompression,
+        FileNameTooLong,
         DuplicatePath,
         SymbolicLink,
         EntryCountLimit,
