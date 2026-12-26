@@ -342,6 +342,14 @@ void ViewPreview::GrabFocus()
     QWebEngineView::setFocus();
 }
 
+void ViewPreview::RequestCaretLocation(std::function<void(QList<ElementIndex>)> callback)
+{
+    page()->runJavaScript(c_GetCaretLocation, QWebEngineScript::ApplicationWorld,
+        [view = QPointer<ViewPreview>(this), callback = std::move(callback)](const QVariant &value) {
+            if (view && value.isValid()) callback(view->ConvertQWebPathToHierarchy(value.toString()));
+        });
+}
+
 QList<ElementIndex> ViewPreview::GetCaretLocation()
 {
     // The location element hierarchy encoded in a string

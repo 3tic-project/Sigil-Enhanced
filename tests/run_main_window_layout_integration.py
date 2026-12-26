@@ -33,7 +33,7 @@ if __name__ == "__main__":
             "disabled", "reenabled", "corrupt", "offscreen",
             "search-compact-original", "search-compact-plus",
             "search-write-original", "search-read-original", "search-write-plus", "search-read-plus",
-            "dock-paint",
+            "dock-paint", "wide-write", "wide-read",
         ) + scenarios
     run(
         args.build.resolve(),

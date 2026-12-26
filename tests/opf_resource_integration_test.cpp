@@ -309,16 +309,51 @@ int main(int argc, char **argv)
         const QString wrong_type = QString(source_before_repair).replace(
             "href='a.xhtml' media-type='application/xhtml+xml'", "href='a.xhtml' media-type='text/plain'");
         Require(wrong_type != source_before_repair, "Cannot introduce a manifest media type error");
+        ValidationResultsView validation;
+        validation.SetBook(book);
+        auto *table = validation.findChild<QTableWidget *>();
+        Require(table != nullptr, "Validation results table is missing");
+        // The package tab has not been opened yet. F7 must still edit the
+        // active OPF, exclude extension elements and support a single undo.
+        const QString chapterItem = "<item id='a' href='a.xhtml' media-type='application/xhtml+xml'/>";
+        QString duplicates = source_before_repair;
+        duplicates.replace(chapterItem, chapterItem + "\n  <!-- keep this comment -->\n  " + chapterItem + "\n  " + chapterItem);
+        Require(duplicates.count(chapterItem) == 3, "Could not prepare duplicate OPF entries");
+        book_opf->SetText(duplicates);
+        validation.ValidateCurrentBook();
+        validation.hide();
+        QList<int> offsets;
+        for (int row = 0; row < table->rowCount(); ++row) {
+            auto *message = table->item(row, 3);
+            if (message && message->text().contains("重复") && message->text().contains("a.xhtml"))
+                offsets.append(table->item(row, 2)->text().toInt());
+        }
+        const int second = duplicates.indexOf("a.xhtml", duplicates.indexOf(chapterItem) + chapterItem.size());
+        Require(offsets == QList<int>{second, int(duplicates.lastIndexOf("a.xhtml"))},
+                "F7 did not locate the two duplicate hrefs in the editable OPF");
+        const QString repaired = book_opf->GetText();
+        Require(repaired.count(chapterItem) == 1 && repaired.contains("<!-- keep this comment -->") &&
+                repaired.contains("<x:item id='extension-only'") && repaired.contains("<itemref idref='a'"),
+                "F7 did not preserve the first manifest entry, extension, comment and spine");
+        auto &opf_document = book_opf->GetTextDocumentForWriting();
+        Require(opf_document.isUndoAvailable(), "F7 duplicate repair cannot be undone");
+        opf_document.undo();
+        Require(book_opf->GetText() == duplicates, "Undo lost duplicate OPF entries");
+        QString conflicting = source_before_repair;
+        conflicting.replace(chapterItem, chapterItem + "\n  <item id='a' href='a.xhtml' media-type='application/xhtml+xml' properties='mathml'/>");
+        book_opf->SetText(conflicting);
+        validation.ValidateCurrentBook();
+        validation.hide();
+        Require(book_opf->GetText() == conflicting, "F7 silently removed conflicting manifest attributes");
+        Require(!table->findItems("属性不同", Qt::MatchContains).isEmpty(),
+                "F7 did not flag conflicting manifest attributes for manual review");
+
         book_opf->SetText(wrong_type);
         OPFTab opf_tab(book_opf);
         book->SetModified(false);
-        ValidationResultsView validation;
-        validation.SetBook(book);
         validation.ValidateCurrentBook();
         validation.hide();
         app.processEvents();
-        auto *table = validation.findChild<QTableWidget *>();
-        Require(table != nullptr, "Validation results table is missing");
         for (int row = 0; row < table->rowCount(); ++row) {
             const auto *message = table->item(row, 3);
             Require(!message || !message->text().contains("xmlns:dc"),
@@ -333,7 +368,6 @@ int main(int argc, char **argv)
         }
         Require(book_opf->GetText() == source_before_repair, "Validation changed OPF source outside the repair");
         Require(book->IsModified(), "OPF repair did not mark the book modified");
-        auto &opf_document = book_opf->GetTextDocumentForWriting();
         Require(opf_document.isUndoAvailable(), "OPF repair was not recorded in undo history");
         opf_document.undo();
         Require(book_opf->GetText() == wrong_type, "Undo did not restore the OPF before validation");

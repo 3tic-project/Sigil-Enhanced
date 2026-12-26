@@ -110,6 +110,23 @@ void run(const QString &fixture)
     require(waitForPreviewColor(*view, "rgb(1, 2, 3)"), "Preview did not load the imported stylesheet");
     ContentTab *chapterTab = window.GetCurrentContentTab();
 
+    // Open the normal stylesheet tab first. A busy renderer must not run
+    // a nested event loop on the editor thread while preserving selection.
+    window.OpenResourceAndWaitUntilLoaded(css);
+    auto *firstTab = qobject_cast<CSSTab *>(window.GetCurrentContentTab());
+    require(firstTab && firstTab->IsLoadingFinished(), "Direct CSS open did not complete");
+    firstTab->ReplaceDocumentText("p { color: rgb(2, 3, 4); }\n");
+    view->page()->runJavaScript("(() => { const end = performance.now() + 650; while (performance.now() < end) {} })()",
+                                QWebEngineScript::ApplicationWorld);
+    QElapsedTimer elapsed;
+    elapsed.start();
+    require(QMetaObject::invokeMethod(&window, "UpdatePreview", Qt::DirectConnection), "Cannot trigger CSS refresh");
+    require(elapsed.elapsed() < 300, "CSS editing blocked on the WebEngine renderer");
+    require(waitForPreviewColor(*view, "rgb(2, 3, 4)"), "Direct CSS edit did not reach Preview");
+    firstTab->Undo();
+    require(waitForPreviewColor(*view, "rgb(1, 2, 3)"), "CSS undo did not reach Preview");
+    window.OpenResourceAndWaitUntilLoaded(chapter);
+
     require(!stylesheetMenu(*browser, chapter, false), "XHTML offered the stylesheet action");
     require(stylesheetMenu(*browser, css, true), "Stylesheet action is missing");
     const QString windowName = QStringLiteral("floatingStylesheetEditor");

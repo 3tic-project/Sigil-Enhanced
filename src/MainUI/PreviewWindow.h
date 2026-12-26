@@ -81,7 +81,8 @@ public:
     void SaveLayoutSettings();
 
 public slots:
-    bool UpdatePage(QString filename, QString text, QList<ElementIndex> location);
+    bool UpdatePage(QString filename, QString text, QList<ElementIndex> location,
+                    bool preservePreviewLocation = false);
     void UpdatePageDone();
     void ScrollTo(const QList<ElementIndex> &location, bool force = true);
     void SetZoomFactor(float factor);
@@ -194,6 +195,7 @@ private:
     QList<ElementIndex> m_location;
     QTimer m_zoomSettleTimer;
     
+    quint64 m_pageRequest = 0;
     bool m_updatingPage;
     bool m_usingMathML;
     int m_cycleCSSLevel;

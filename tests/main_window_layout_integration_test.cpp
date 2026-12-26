@@ -91,10 +91,10 @@ QVariantMap layoutSettings()
 {
     SettingsStore settings;
     QVariantMap result;
-    for (const QString& key : settings.allKeys()) {
+    for (const QString& key : settings.backend().allKeys()) {
         if (key == "mainwindow/geometry" || key == "mainwindow/maximized" ||
             key == "mainwindow/fullscreen" || key == "mainwindow/toolbars" ||
-            key == "mainwindow/windowStateVersion" ||
+            key == "mainwindow/windowStateVersion" || key == "mainwindow/layoutWidth" ||
             key == "mainwindow/windowsStartupVersion" ||
             key.startsWith("editorGroups/") || key.startsWith("previewwindow/devTools")) {
             result.insert(key, settings.value(key));
@@ -351,8 +351,16 @@ int main(int argc, char** argv)
             });
             openingWarnings.start(20);
         }
+        // A platform can initially show a smaller normal window before
+        // delivering the final maximized client size.
+        const QSize savedSize = window->size();
+        if (scenario == "wide-read") window->resize(1080, 750);
         window->show();
         settle();
+        if (scenario == "wide-read") {
+            window->resize(savedSize);
+            settle();
+        }
         openingWarnings.stop();
         auto* browser = window->findChild<BookBrowser*>("bookbrowser");
         auto* toc = window->findChild<QDockWidget*>("tableofcontents");
@@ -365,6 +373,28 @@ int main(int argc, char** argv)
 
         if (validation_case) {
             checkValidationLayout(*window, *tabs, *browser, *preview, *toc, scenario.endsWith("plus"));
+        } else if (scenario == "wide-write") {
+            window->showNormal();
+            window->resize(1650, 930);
+            window->addDockWidget(Qt::LeftDockWidgetArea, browser);
+            window->addDockWidget(Qt::RightDockWidgetArea, preview);
+            toc->hide();
+            browser->show();
+            preview->show();
+            preview->raise();
+            settle();
+            window->resizeDocks({browser, preview}, {650, 780}, Qt::Horizontal);
+            settle();
+            settings.setValue("windowLayoutTest/wideLeft", browser->width());
+            settings.setValue("windowLayoutTest/wideRight", preview->width());
+            require(browser->width() + preview->width() > 1250, "Side panels were not widened");
+            require(window->close(), "Cannot close wide layout");
+            window.reset();
+            settings.sync();
+        } else if (scenario == "wide-read") {
+            require(qAbs(browser->width() - settings.value("windowLayoutTest/wideLeft").toInt()) <= 5 &&
+                    qAbs(preview->width() - settings.value("windowLayoutTest/wideRight").toInt()) <= 5,
+                    "Transient startup geometry lost the two wide side panels");
         } else if (scenario == "dock-paint") {
             window->showNormal();
             window->resize(1500, 900);
@@ -554,7 +584,7 @@ int main(int argc, char** argv)
             require(window->close(), "Cannot close window to save its real layout");
             window.reset();
             settings.sync();
-            require(settings.status() == QSettings::NoError, "Window settings could not be written");
+            require(settings.backend().status() == QSettings::NoError, "Window settings could not be written");
         } else if (scenario == "fresh" || scenario == "legacy" || scenario == "disabled" || scenario == "corrupt") {
 #ifdef Q_OS_WIN
             require(window->isMaximized() && !window->isFullScreen(),

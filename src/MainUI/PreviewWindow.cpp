@@ -394,13 +394,16 @@ void PreviewWindow::CycleCustomCSS()
 
 void PreviewWindow::ClearBook()
 {
+    ++m_pageRequest;
     m_zoomSettleTimer.stop();
     m_updatingPage = false;
     m_Preview->ClearBook();
 }
 
-bool PreviewWindow::UpdatePage(QString filename_url, QString text, QList<ElementIndex> location)
+bool PreviewWindow::UpdatePage(QString filename_url, QString text, QList<ElementIndex> location,
+                               bool preservePreviewLocation)
 {
+    const auto request = ++m_pageRequest;
     DBG qDebug() << "Entered PV UpdatePage with filename: " << filename_url;
 
     if (!m_Preview->isVisible()) {
@@ -411,6 +414,19 @@ bool PreviewWindow::UpdatePage(QString filename_url, QString text, QList<Element
     if (m_updatingPage) {
         DBG qDebug() << "delaying PV UpdatePage request as currently loading a page: ";
         return false;
+    }
+
+    // CSS edits keep the previously displayed chapter. A busy renderer
+    // must never block typing while we ask it for the scroll target.
+    if (preservePreviewLocation && filename_url == m_Filepath && m_Preview->IsLoadingFinished()) {
+        auto resume = [window = QPointer<PreviewWindow>(this), request, filename_url, text, location]
+                      (const QList<ElementIndex> &current) {
+            if (!window || request != window->m_pageRequest) return;
+            window->UpdatePage(filename_url, text, current.isEmpty() ? location : current);
+        };
+        QTimer::singleShot(150, this, [resume] { resume({}); });
+        m_Preview->RequestCaretLocation(resume);
+        return true;
     }
 
     m_zoomSettleTimer.stop();

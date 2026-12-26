@@ -999,6 +999,7 @@ private:
     bool m_IsInitialLoad;
 
     QByteArray m_LastState;
+    int m_SavedLayoutWidth = 0;
     bool m_WindowLayoutRestoreScheduled = false;
 
     /**

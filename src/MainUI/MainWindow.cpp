@@ -2479,8 +2479,14 @@ void MainWindow::showEvent(QShowEvent *event)
             centralWidget()->layout()->activate();
             layout()->activate();
             if (!m_LastState.isEmpty()) {
-                restoreState(m_LastState);
-                m_LastState.clear();
+                // Qt can fit wide docks to the smaller, temporary client area
+                // before Windows delivers the maximized size. Keep the original
+                // state for one more resize, only during startup.
+                if (!restoreState(m_LastState) || width() >= m_SavedLayoutWidth) {
+                    m_LastState.clear();
+                } else {
+                    QTimer::singleShot(1500, this, [this] { m_LastState.clear(); });
+                }
             }
             m_IsInitialLoad = false;
             ShowLastOpenFileWarnings();
@@ -2561,6 +2567,12 @@ void MainWindow::resizeEvent(QResizeEvent *event)
     DWINGEO qDebug() << "primary screen available size: " << qApp->primaryScreen()->availableGeometry();
     DWINGEO DebugCurrentWidgetSizes();
     QMainWindow::resizeEvent(event);
+    if (!m_IsInitialLoad && !m_LastState.isEmpty() && width() >= m_SavedLayoutWidth) {
+        QTimer::singleShot(0, this, [this] {
+            if (!m_IsClosing && !m_LastState.isEmpty() && width() >= m_SavedLayoutWidth)
+                restoreState(std::exchange(m_LastState, QByteArray()));
+        });
+    }
 }
 
 
@@ -6010,18 +6022,7 @@ void MainWindow::UpdatePreview()
                 DBG qDebug() << "MW: UpdatePreview using flow_tab Caret Location";
             } else {
                 text = m_PreviousHTMLText;
-                if (m_PreviousHTMLResource) {
-                    location = m_PreviewWindow->GetCaretLocation();
-                    if (location.isEmpty()) {
-                        location = m_PreviousHTMLLocation;
-                        DBG qDebug() << " *** call to GetCaretLocation returned as empty ***";
-                    }
-                    DBG qDebug() << "MW: UpdatePreview using current PreviewWindow location";
-                } else {
-                    location = m_PreviousHTMLLocation;
-                    DBG qDebug() << "MW: UpdatePreview using m_PreviousHTMLLocation location";
-                }
-
+                location = m_PreviousHTMLLocation;
             }
             m_PreviousHTMLResource = html_resource;
             m_PreviousHTMLText = text;
@@ -6030,7 +6031,7 @@ void MainWindow::UpdatePreview()
             DBG qDebug() << "MW: Invoking UpdatePage with: " << html_resource->GetRelativePath();
             DBG { foreach(ElementIndex ei, location) qDebug()<< "     name: " << ei.name << " index: " << ei.index;}
 
-            bool res = m_PreviewWindow->UpdatePage(html_resource->GetFullPath(), text, location);
+            bool res = m_PreviewWindow->UpdatePage(html_resource->GetFullPath(), text, location, !flow_tab);
             if (!res) {
                 DBG qDebug() << "UpdatePage returned false! - retry";
                 m_PreviewTimer.start();
@@ -6328,6 +6329,7 @@ void MainWindow::ReadSettings()
 #endif
     bool restore_saved_state = false;
     if (remember_window_layout) {
+        m_SavedLayoutWidth = settings.value("layoutWidth", 0).toInt();
         const QByteArray geometry = settings.value("geometry", QByteArray()).toByteArray();
         const bool restored_geometry = !geometry.isEmpty() && restoreGeometry(geometry);
         restore_saved_state = restored_geometry &&
@@ -6470,6 +6472,7 @@ void MainWindow::WriteSettings()
     if (remember_window_layout) {
         settings.setValue("geometry", saveGeometry());
         // The positions, sizes and visibility of all toolbars and dock widgets.
+        settings.setValue("layoutWidth", width());
         settings.setValue("toolbars", saveState());
     }
 

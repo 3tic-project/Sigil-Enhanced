@@ -26,6 +26,7 @@
 #include <memory>
 #include <QEvent>
 #include <QTimer>
+#include <functional>
 #include <QtWebEngineWidgets>
 #include <QtWebEngineCore>
 #include <QWebEngineView>
@@ -91,6 +92,7 @@ public:
 
     // inherited
     QList<ElementIndex> GetCaretLocation();
+    void RequestCaretLocation(std::function<void(QList<ElementIndex>)> callback);
 
     // methods for working with and converting QWebPaths to ElementIndex Lists 
     QList<ElementIndex> ConvertQWebPathToHierarchy(const QString & webpath) const;

@@ -133,13 +133,7 @@ static SourceLocation sourceLocationForOffset(const QString& source, int offset)
     }
 
     location.offset = offset;
-    location.line = 1;
-    const int bounded_offset = qMin(offset, source.size());
-    for (int i = 0; i < bounded_offset; i++) {
-        if (source.at(i) == QLatin1Char('\n')) {
-            location.line++;
-        }
-    }
+    location.line = 1 + QStringView(source).left(qMin(offset, source.size())).count(QLatin1Char('\n'));
     return location;
 }
 
@@ -208,7 +202,7 @@ static OpfTagLocation makeOpfTagLocation(const QString& source,
 
     const QString tag_text = match.captured(0);
     const int tag_offset = match.capturedStart(0);
-    QRegularExpression attr_re(QStringLiteral("([A-Za-z_:][A-Za-z0-9_.:-]*)\\s*=\\s*([\"'])(.*?)\\2"),
+    static const QRegularExpression attr_re(QStringLiteral("([A-Za-z_:][A-Za-z0-9_.:-]*)\\s*=\\s*([\"'])(.*?)\\2"),
                                QRegularExpression::DotMatchesEverythingOption);
     QRegularExpressionMatchIterator it = attr_re.globalMatch(tag_text);
     while (it.hasNext()) {
@@ -299,7 +293,31 @@ static OpfSourceIndex buildOpfSourceIndex(const QString& source)
 
     index.metadataElements = scanOpfMetadataElements(source, metadata_range.first, metadata_range.second);
     index.metadataMetaTags = scanOpfTags(source, QStringLiteral("meta"), metadata_range.first, metadata_range.second);
-    index.manifestItems = scanOpfTags(source, QStringLiteral("item"), manifest_range.first, manifest_range.second);
+    // Match the OPF model's direct children. Comments and extension elements
+    // such as <x:item> must not shift the reported location of a duplicate.
+    QXmlStreamReader xml(source);
+    int depth = 0;
+    bool inManifest = false;
+    static const QRegularExpression itemTag(QStringLiteral(R"(<(?:[\w.-]+:)?item\b(?:[^>"']|"[^"]*"|'[^']*')*>)"));
+    while (!xml.atEnd()) {
+        xml.readNext();
+        if (xml.isStartElement()) {
+            ++depth;
+            const bool opf = xml.namespaceUri() == QLatin1String("http://www.idpf.org/2007/opf");
+            if (depth == 2) inManifest = opf && xml.name() == QLatin1String("manifest");
+            if (inManifest && depth == 3 && opf && xml.name() == QLatin1String("item")) {
+                const int start = source.lastIndexOf('<', xml.characterOffset() - 1);
+                const auto match = itemTag.match(source, start, QRegularExpression::NormalMatch,
+                                                 QRegularExpression::AnchorAtOffsetMatchOption);
+                index.manifestItems.append(match.hasMatch() ? makeOpfTagLocation(source, match) : OpfTagLocation{});
+            }
+        } else if (xml.isEndElement()) {
+            --depth;
+        }
+    }
+    if (xml.hasError() || index.manifestItems.isEmpty()) {
+        index.manifestItems = scanOpfTags(source, QStringLiteral("item"), manifest_range.first, manifest_range.second);
+    }
     index.spineItemrefs = scanOpfTags(source, QStringLiteral("itemref"), spine_range.first, spine_range.second);
     index.guideReferences = scanOpfTags(source, QStringLiteral("reference"), guide_range.first, guide_range.second);
     return index;
@@ -2686,6 +2704,7 @@ EpubStructureNormalizer::Result EpubStructureNormalizer::planManifest(
     }
 
     QList<ManifestEntry> new_manifest;
+    QHash<QString, int> firstLocalItem;
     for (int i = 0; i < p.m_manifest.count(); i++) {
         if (!progress(visited++, total)) return {};
         ManifestEntry me = p.m_manifest.at(i);
@@ -2725,6 +2744,26 @@ EpubStructureNormalizer::Result EpubStructureNormalizer::planManifest(
             }
             new_manifest.append(me);
             continue;
+        }
+
+        // The two winner maps above resolve conflicting IDs and paths, but
+        // every copy of an identical (ID, path) pair passes both checks.
+        const auto first = firstLocalItem.constFind(id);
+        if (first != firstLocalItem.cend()) {
+            const auto &original = p.m_manifest.at(first.value());
+            const bool identical = me.m_href == original.m_href && me.m_mtype == original.m_mtype
+                                && me.m_atts == original.m_atts;
+            const QString message = identical
+                ? QStringLiteral("OPF规范：manifest 文件路径重复【%1】，ID【%2】相同，保留首项并移除重复项。")
+                : QStringLiteral("OPF规范：manifest 文件路径重复【%1】，ID【%2】相同但属性不同，请手动检查。");
+            addLocatedResult(result, error_type, opfpath, opfManifestLocation(opf_index, i, QStringLiteral("href")),
+                             message.arg(bkpath, id));
+            if (identical) {
+                opf_modified = true;
+                continue;
+            }
+        } else {
+            firstLocalItem.insert(id, i);
         }
 
         if (lower_bkpath == QLatin1String("mimetype") || lower_bkpath.startsWith(QStringLiteral("meta-inf/"))) {
