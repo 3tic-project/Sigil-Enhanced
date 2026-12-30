@@ -157,7 +157,7 @@ void checkGenerateNcx(const QString& source)
             "Generated NCX could not be exported through MainWindow");
 }
 
-void checkUndoRestoresNoOp(const QString& source, const QByteArray& original)
+void checkUndoRestoresCleanState(const QString& source)
 {
     std::cerr << "scenario undo: construct\n" << std::flush;
     MainWindow window(source);
@@ -196,10 +196,10 @@ void checkUndoRestoresNoOp(const QString& source, const QByteArray& original)
     require(chapter->GetText() == before && !tab->IsModified(),
             "Undo did not restore the exact original chapter text/state");
     require(!window.GetCurrentBook()->IsModified(),
-            "Exact Undo did not restore the Book's original-save eligibility");
+            "Exact Undo did not restore the Book's clean state");
     require(invokeSave(window), "Save after exact Undo failed");
-    require(readBytes(source) == original,
-            "Save after exact Undo lost byte-identical no-op eligibility");
+    require(!window.GetCurrentBook()->IsModified() && !window.isWindowModified(),
+            "Save after exact Undo left the book marked modified");
 
     window.GetCurrentBook()->SetModified();
     require(tab->SetSelectionRange(
@@ -250,7 +250,7 @@ void checkUndoRestoresNoOp(const QString& source, const QByteArray& original)
     require(chapter->GetText() == before,
             "Undo across a work-folder write did not restore the source text");
     require(!window.GetCurrentBook()->IsModified(),
-            "Undo across a work-folder write did not restore source eligibility");
+            "Undo across a work-folder write did not restore the clean state");
     std::cerr << "scenario undo: done\n" << std::flush;
 }
 
@@ -317,8 +317,7 @@ int main(int argc, char** argv)
         } else if (scenario == QLatin1String("ncx")) {
             checkGenerateNcx(copyFixture(input, QStringLiteral(".ncx.epub")));
         } else if (scenario == QLatin1String("undo")) {
-            checkUndoRestoresNoOp(
-                copyFixture(input, QStringLiteral(".undo.epub")), original);
+            checkUndoRestoresCleanState(copyFixture(input, QStringLiteral(".undo.epub")));
         } else if (scenario == QLatin1String("conflict")) {
             checkExternalConflict(
                 copyFixture(input, QStringLiteral(".conflict.epub")), original);

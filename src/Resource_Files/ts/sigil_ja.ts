@@ -15958,10 +15958,6 @@ EPUB %2 / 言語 [%3] / ページ進行方向 %4
         <translation>KFX から変換した内容を読み込みました。「保存」で EPUB のファイル名を選択してください。</translation>
     </message>
     <message>
-        <source>Cannot preserve the unchanged EPUB.</source>
-        <translation>未変更の EPUB を保持できません。</translation>
-    </message>
-    <message>
         <source>No changes to save.</source>
         <translation>保存する変更はありません。</translation>
     </message>

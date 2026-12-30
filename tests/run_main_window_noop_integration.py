@@ -1,4 +1,4 @@
-"""Exercise no-op save actions and Metadata Editor cancellation in MainWindow."""
+"""Exercise MainWindow save actions with a clean Book flag and Metadata Editor cancellation."""
 
 import argparse
 import hashlib
@@ -69,9 +69,28 @@ def cmoa_fixture(source, digest):
     def build(scratch):
         target = scratch / "cmoa-test.epub"
         shutil.copy2(source, target)
-        return target, digest, None
+        with zipfile.ZipFile(target) as archive:
+            members = {name: archive.read(name) for name in archive.namelist()}
+        return target, digest, members
 
     return build
+
+
+def verify_members(path, members):
+    # Repacking can change ZIP timestamps and compression without changing resources.
+    with zipfile.ZipFile(path) as archive:
+        assert sorted(archive.namelist()) == sorted(members), f"Unexpected entries in {path}"
+        for name, data in members.items():
+            assert archive.read(name) == data, f"Changed {name} in {path}"
+
+
+def verify_saves(path, _source, members):
+    expected = members.copy()
+    for suffix, action in (("", "Save"), (".save-as.epub", "Save As"),
+                           (".save-copy.epub", "Save A Copy")):
+        expected["META-INF/container.xml"] += f"<!-- {action} -->".encode()
+        verify_members(str(path) + suffix, expected)
+    verify_members(str(path) + ".converted.epub", expected)
 
 
 if __name__ == "__main__":
@@ -82,16 +101,17 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
     fixture = epub_fixture
-    verify = lambda *unused: None
+    verify = verify_saves
     if args.fixture == "epub2":
         fixture = epub2_fixture
     elif args.fixture == "cmoa":
         source, digest = cmoa_source()
         fixture = cmoa_fixture(source, digest)
 
-        def verify(_path, expected, _members):
+        def verify(path, expected, members):
+            verify_saves(path, expected, members)
             if hashlib.sha256(source.read_bytes()).hexdigest() != expected:
-                raise AssertionError("MainWindow no-op test changed the private Cmoa EPUB")
+                raise AssertionError("MainWindow save test changed the private Cmoa EPUB")
 
     run(
         args.build.resolve(),

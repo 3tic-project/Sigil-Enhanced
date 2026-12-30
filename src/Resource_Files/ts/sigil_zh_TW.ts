@@ -15953,10 +15953,6 @@ EPUB %2 / 語言 [%3] / 閱讀方向 %4
         <translation>已載入由 KFX 轉換的內容。請使用「儲存」選擇 EPUB 檔名。</translation>
     </message>
     <message>
-        <source>Cannot preserve the unchanged EPUB.</source>
-        <translation>無法保留未修改的 EPUB。</translation>
-    </message>
-    <message>
         <source>No changes to save.</source>
         <translation>沒有需要儲存的變更。</translation>
     </message>

@@ -97,7 +97,7 @@ require(
 require(
     "m_SourceEpubSnapshot = EpubFileSnapshot::capture(temporaryEpub)" in main_window
     and "setWindowModified(true)" in main_window,
-    "derived documents must retain an exact-copy baseline while prompting for first save",
+    "derived documents must retain a source snapshot while prompting for first save",
 )
 
 require(

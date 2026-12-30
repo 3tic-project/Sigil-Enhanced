@@ -5,7 +5,7 @@ import pathlib
 import xml.etree.ElementTree as ET
 import zipfile
 
-from run_main_window_noop_integration import epub2_fixture
+from run_main_window_noop_integration import epub2_fixture, verify_members
 from run_opf_resource_integration import epub_fixture, run
 
 
@@ -13,7 +13,8 @@ def local_name(tag):
     return tag.rsplit("}", 1)[-1]
 
 
-def verify_rename(path, _source, members):
+def verify_outputs(path, _source, members):
+    verify_members(str(path) + ".undo.epub", members)
     output = pathlib.Path(str(path) + ".rename.epub.renamed.epub")
     with zipfile.ZipFile(output) as archive:
         names = set(archive.namelist())
@@ -63,7 +64,7 @@ if __name__ == "__main__":
         args.build.resolve(),
         "main_window_opf_completion_integration_test.cpp",
         epub2_fixture if args.fixture == "epub2" else epub_fixture,
-        verify_rename,
+        verify_outputs,
         direct_app_executable=True,
         run_arguments=[
             ("rename",),

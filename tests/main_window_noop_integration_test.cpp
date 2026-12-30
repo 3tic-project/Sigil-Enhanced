@@ -1,6 +1,5 @@
 #include "EmbedPython/EmbeddedPython.h" // Python must precede Qt's slots macro.
 
-#include <QCryptographicHash>
 #include <QFile>
 #include <QFileDialog>
 #include <QTimer>
@@ -11,6 +10,7 @@
 #include <stdexcept>
 
 #include "BookManipulation/Book.h"
+#include "BookManipulation/FolderKeeper.h"
 #include "Dialogs/MetaEditor.h"
 #include "MainUI/MainApplication.h"
 #include "MainUI/MainWindow.h"
@@ -34,10 +34,14 @@ QByteArray readBytes(const QString& path)
     return file.readAll();
 }
 
-QString sha256(const QByteArray& bytes)
+// Simulate a work-folder edit that didn't reach the Book's modified flag.
+void appendMarker(Book& book, const QByteArray& marker)
 {
-    return QString::fromLatin1(
-        QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+    QFile file(book.GetFolderKeeper()->GetFullPathToMainFolder() + "/META-INF/container.xml");
+    require(file.open(QIODevice::Append) && file.write(marker) == marker.size(),
+            "Could not mark the working copy of container.xml");
+    file.close();
+    require(!book.IsModified(), "Work-folder probe unexpectedly marked the book modified");
 }
 
 bool invokeBoolSlot(MainWindow& window, const char* name)
@@ -169,8 +173,6 @@ int main(int argc, char** argv)
         SettingsStore settings;
         settings.setPreserveOPFSource(true);
         settings.setCleanOn(0);
-        const QByteArray original = readBytes(input);
-
         MainWindow window(input);
         const auto book = window.GetCurrentBook();
         require(book && book->GetOPF(), "MainWindow did not load the EPUB fixture");
@@ -178,34 +180,30 @@ int main(int argc, char** argv)
         require(window.GetCurrentFilePath() == input,
                 "MainWindow did not retain the opened EPUB path");
 
-        require(invokeBoolSlot(window, "Save"),
-                "MainWindow Save failed for an unchanged EPUB");
-        require(readBytes(input) == original,
-                "MainWindow Save changed bytes in an unchanged EPUB");
-        require(!book->IsModified(), "No-op Save marked the live Book modified");
+        appendMarker(*book, "<!-- Save -->");
+        require(invokeBoolSlot(window, "Save"), "MainWindow Save failed");
+        const QByteArray saved = readBytes(input);
+        require(!book->IsModified(), "Save marked the live Book modified");
 
         ModalDriver driver(&window);
+        appendMarker(*book, "<!-- Save As -->");
         driver.chooseSavePath(save_as);
-        require(invokeBoolSlot(window, "SaveAs"),
-                "MainWindow Save As failed for an unchanged EPUB");
-        require(readBytes(save_as) == original,
-                "MainWindow Save As did not produce a byte-identical EPUB");
-        require(readBytes(input) == original,
+        require(invokeBoolSlot(window, "SaveAs"), "MainWindow Save As failed");
+        const QByteArray saved_as = readBytes(save_as);
+        require(readBytes(input) == saved,
                 "MainWindow Save As changed the original EPUB");
         require(window.GetCurrentFilePath() == save_as,
                 "MainWindow Save As did not update the current EPUB path");
-        require(!book->IsModified(), "No-op Save As marked the live Book modified");
+        require(!book->IsModified(), "Save As marked the live Book modified");
 
+        appendMarker(*book, "<!-- Save A Copy -->");
         driver.chooseSavePath(save_copy);
-        require(invokeBoolSlot(window, "SaveACopy"),
-                "MainWindow Save A Copy failed for an unchanged EPUB");
-        require(readBytes(save_copy) == original,
-                "MainWindow Save A Copy did not produce a byte-identical EPUB");
-        require(readBytes(save_as) == original && readBytes(input) == original,
+        require(invokeBoolSlot(window, "SaveACopy"), "MainWindow Save A Copy failed");
+        require(readBytes(save_as) == saved_as && readBytes(input) == saved,
                 "MainWindow Save A Copy changed an existing EPUB");
         require(window.GetCurrentFilePath() == save_as,
                 "Save A Copy unexpectedly changed the current EPUB path");
-        require(!book->IsModified(), "No-op Save A Copy marked the live Book modified");
+        require(!book->IsModified(), "Save A Copy marked the live Book modified");
 
         const QString opf_before = book->GetOPF()->GetText();
         driver.cancelMetadataEditor();
@@ -216,7 +214,7 @@ int main(int argc, char** argv)
                 "Cancelling Metadata Editor changed the OPF source");
         require(!book->IsModified(),
                 "Cancelling Metadata Editor marked the live Book modified");
-        require(readBytes(save_as) == original,
+        require(readBytes(save_as) == saved_as,
                 "Cancelling Metadata Editor changed the current EPUB on disk");
 
         // Accepting unchanged metadata must write what the legacy metaproc
@@ -235,9 +233,21 @@ int main(int argc, char** argv)
         require(book->GetOPF()->GetText() == expected_opf,
                 "Accepting Metadata Editor differs from the legacy metaproc round trip");
 
-        std::cout << "MainWindow no-op acceptance passed: SHA-256 "
-                  << sha256(original).toStdString()
-                  << ", Save/Save As/Save A Copy byte-identical, metadata cancel clean, accept matches legacy\n";
+        // A converted EPUB prompts for its first save even with a clean Book.
+        const QString temporary = input + ".temporary.epub";
+        const QString converted = input + ".converted.epub";
+        require(QFile::copy(save_copy, temporary)
+                    && window.LoadConvertedEpub(temporary, "converted.epub"),
+                "Could not load the temporary conversion result");
+        require(window.isWindowModified() && !window.GetCurrentBook()->IsModified(),
+                "Converted EPUB did not start with a pending first save");
+        driver.chooseSavePath(converted);
+        require(invokeBoolSlot(window, "Save"), "First save of converted EPUB failed");
+        require(!window.isWindowModified() && window.GetCurrentFilePath() == converted
+                    && !QFile::exists(temporary),
+                "First save left the converted EPUB pending or retained its temporary file");
+
+        std::cout << "MainWindow save actions and metadata checks passed\n";
         return EXIT_SUCCESS;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

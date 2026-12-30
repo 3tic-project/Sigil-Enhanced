@@ -17002,7 +17002,6 @@ This action cannot be reversed.</source>
     </message>
     <message>
         <location filename="../../MainUI/MainWindow.cpp" line="4782"/>
-        <location filename="../../MainUI/MainWindow.cpp" line="7037"/>
         <source>No changes to save.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -17204,11 +17203,6 @@ Try setting the Clean Source preference to Mend XHTML Source Code on Open and re
         <location filename="../../MainUI/MainWindow.cpp" line="7014"/>
         <source>%1 cannot save files of type &quot;%2&quot;.
 Please choose a different format.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../../MainUI/MainWindow.cpp" line="7027"/>
-        <source>Cannot preserve the unchanged EPUB.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

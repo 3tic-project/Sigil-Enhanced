@@ -8,7 +8,7 @@ import struct
 import zipfile
 import zlib
 
-from run_main_window_noop_integration import epub2_fixture
+from run_main_window_noop_integration import epub2_fixture, verify_members
 from run_opf_resource_integration import epub_fixture, run
 
 
@@ -122,7 +122,10 @@ def verify_scenario(path, scenario, members):
     expected_path = pathlib.Path(str(path) + ".expected")
     if scenario in ("noop", "identical", "touch"):
         assert not expected_path.exists()
+        verify_members(path, members)
         return
+    with zipfile.ZipFile(str(path) + ".first.epub") as first:
+        verify_members(path, {name: first.read(name) for name in first.namelist()})
     expected = expected_path.read_bytes()
     target = "OEBPS/Misc/blob.bin" if scenario == "binary" else "OEBPS/Images/cover.png"
     for output in (path, pathlib.Path(str(path) + ".copy.epub")):

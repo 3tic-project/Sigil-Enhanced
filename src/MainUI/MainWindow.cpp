@@ -7316,24 +7316,6 @@ bool MainWindow::SaveFile(const QString &fullfilepath, bool update_current_filen
 
         if (m_SourceEpubSnapshot.isValid()) {
             QString snapshot_error;
-            if (!m_Book->IsModified()) {
-                if (!m_SourceEpubSnapshot.copyTo(fullfilepath, &snapshot_error)) {
-                    ShowMessageOnStatusBar();
-                    Utility::DisplayStdErrorDialog(
-                        tr("Cannot preserve the unchanged EPUB."), snapshot_error);
-                    return false;
-                }
-                if (update_current_filename) {
-                    m_SourceEpubSnapshot = EpubFileSnapshot::capture(fullfilepath);
-                    m_Book->SetModified(false);
-                    UpdateUiWithCurrentFile(fullfilepath);
-                    ClearTransientSource();
-                    setWindowModified(false);
-                }
-                ShowMessageOnStatusBar(tr("No changes to save."));
-                return true;
-            }
-
             if (!m_SourceEpubSnapshot.matchesSource(&snapshot_error)) {
                 ShowMessageOnStatusBar();
                 Utility::DisplayStdErrorDialog(
@@ -7390,6 +7372,8 @@ bool MainWindow::SaveFile(const QString &fullfilepath, bool update_current_filen
             UpdateUiWithCurrentFile(fullfilepath);
             m_SourceEpubSnapshot = EpubFileSnapshot::capture(fullfilepath);
             ClearTransientSource();
+            // Converted books can have a pending first save even when the Book is clean.
+            setWindowModified(false);
         }
 
         if (not_well_formed) {

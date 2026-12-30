@@ -1013,8 +1013,7 @@ private:
     QString m_CurrentFileName;
 
     /**
-     * Identity of the clean EPUB loaded from disk. It permits a true no-op
-     * save and byte-identical Save As/Save a Copy without running exporters.
+     * Detect external changes to the source EPUB before saving.
      */
     EpubFileSnapshot m_SourceEpubSnapshot;
     QString m_RecoveryCheckpointBookId;
