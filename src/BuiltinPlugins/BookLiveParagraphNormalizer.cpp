@@ -36,7 +36,7 @@ const QString NORMALIZED_CLASS = QStringLiteral("se-bl-normalized");
 const QString PARAGRAPH_CLASS = QStringLiteral("se-bl-paragraph");
 const QString INNER_BLOCK_CLASS = QStringLiteral("se-bl-inner-block");
 const QString STYLE_MARKER = QStringLiteral("booklive-paragraph-normalizer");
-const QString RULE_VERSION = QStringLiteral("div-paragraph-normalizer-v3");
+const QString RULE_VERSION = QStringLiteral("div-paragraph-normalizer-v4");
 const QString NORMALIZER_CSS =
     QStringLiteral(".se-bl-paragraph { display: block; width: auto; height: auto; margin: 0; padding: 0; border: 0; min-height: 0; text-indent: 0; }\n"
                    ".se-bl-inner-block { display: block; width: auto; height: auto; margin: 0; padding: 0; text-indent: 0; }\n");
@@ -44,6 +44,8 @@ const QString NORMALIZER_CSS =
 const int MIN_STANDARD_PARENT_CHILDREN = 5;
 const int MIN_SHORT_PARENT_CHILDREN = 2;
 const int MIN_AUTO_PARAGRAPHS = 12;
+const int MIN_SUBSTANTIAL_PROSE_PARAGRAPHS = 6;
+const int MIN_SUBSTANTIAL_PROSE_CHARS = 350;
 const int MAX_CONTENT_PARENT_CHILDREN = 20000;
 const double MIN_LEAFISH_SCORE = 0.75;
 
@@ -56,6 +58,7 @@ enum class LeafKind {
     AnchorOnly,
     Heading,
     ProtectedHeading,
+    ProtectedFlow,
     ExistingP,
     NestedComplex,
     Other
@@ -392,11 +395,22 @@ bool containsOnlyBrAndWhitespace(const QDomNode& node)
 
 bool isAnchorOnly(const QDomElement& element)
 {
-    return localName(element) == QStringLiteral("a") &&
-           !element.hasAttribute(QStringLiteral("href")) &&
-           (element.hasAttribute(QStringLiteral("name")) ||
-            element.hasAttribute(QStringLiteral("id"))) &&
-           isWhitespaceOnly(visibleText(element));
+    const QString name = localName(element);
+    if (name == QStringLiteral("a")) {
+        return !element.hasAttribute(QStringLiteral("href")) &&
+               (element.hasAttribute(QStringLiteral("name")) ||
+                element.hasAttribute(QStringLiteral("id"))) &&
+               isWhitespaceOnly(visibleText(element)) &&
+               countImageElements(element) == 0 &&
+               countElementsByLocalName(element, QStringLiteral("br")) == 0;
+    }
+    // TTBase/EPUB 3 builders emit empty <span id="..."/> anchors and pagebreak markers.
+    if (name == QStringLiteral("span")) {
+        return element.hasAttribute(QStringLiteral("id")) &&
+               directElementChildren(element).isEmpty() &&
+               isWhitespaceOnly(visibleText(element));
+    }
+    return false;
 }
 
 bool isHeadingName(const QString& name)
@@ -442,6 +456,32 @@ bool hasOnlyAllowedPhrasingContent(const QDomNode& node)
     return true;
 }
 
+bool hasHeadingAllowedContent(const QDomNode& node)
+{
+    for (QDomNode child = node.firstChild(); !child.isNull(); child = child.nextSibling()) {
+        if (child.isText() || child.isCDATASection() || child.isComment()) {
+            continue;
+        }
+        if (!child.isElement()) {
+            return false;
+        }
+        const QString name = localName(child);
+        if (isAllowedPhrasingName(name)) {
+            if (!hasOnlyAllowedPhrasingContent(child)) {
+                return false;
+            }
+            continue;
+        }
+        // XMDF/LVF exports can nest wrapper <div> or heading tags inside <h1>-<h6>.
+        if ((name == QStringLiteral("div") || isHeadingName(name)) &&
+            hasHeadingAllowedContent(child)) {
+            continue;
+        }
+        return false;
+    }
+    return true;
+}
+
 bool isProtectedHeadingWrapper(const QDomElement& element)
 {
     if (localName(element) != QStringLiteral("div")) {
@@ -467,13 +507,41 @@ bool isProtectedHeadingWrapper(const QDomElement& element)
             continue;
         }
         if (isHeadingName(localName(child_element)) &&
-            hasOnlyAllowedPhrasingContent(child_element)) {
+            hasHeadingAllowedContent(child_element)) {
             heading_count++;
             continue;
         }
         return false;
     }
     return heading_count == 1;
+}
+
+bool isSingleWrappedBlock(const QDomElement& outer, const QDomElement& inner)
+{
+    if (localName(inner) != QStringLiteral("div") ||
+        hasBlockDescendant(inner) ||
+        !hasOnlyAllowedPhrasingContent(inner)) {
+        return false;
+    }
+    const QString inner_text = visibleText(inner);
+    const bool inner_has_content = !isWhitespaceOnly(inner_text) ||
+        containsLayoutSpace(inner_text) ||
+        countImageElements(inner) > 0 ||
+        countElementsByLocalName(inner, QStringLiteral("br")) > 0;
+    if (!inner_has_content) {
+        return false;
+    }
+    for (QDomNode child = outer.firstChild(); !child.isNull(); child = child.nextSibling()) {
+        if (child == inner || child.isText() || child.isCDATASection() || child.isComment()) {
+            continue;
+        }
+        if (!child.isElement() ||
+            !isAllowedPhrasingName(localName(child)) ||
+            !hasOnlyAllowedPhrasingContent(child)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 LeafKind classifyLeaf(const QDomElement& element)
@@ -487,6 +555,11 @@ LeafKind classifyLeaf(const QDomElement& element)
     }
     if (name == QStringLiteral("p")) {
         return LeafKind::ExistingP;
+    }
+    // Standalone <hr/> (XMDF/TTBase) and bare <br/> (e.g. unwrapped spacer div)
+    // remain protected in place instead of rejecting the whole chapter.
+    if (name == QStringLiteral("hr") || name == QStringLiteral("br")) {
+        return LeafKind::ProtectedFlow;
     }
     if (name != QStringLiteral("div")) {
         return LeafKind::Other;
@@ -512,8 +585,16 @@ LeafKind classifyLeaf(const QDomElement& element)
         if (containsOnlyBrAndWhitespace(element)) {
             return LeafKind::SpacerBr;
         }
-        if (isWhitespaceOnly(text) && countImageElements(element) > 0) {
+        if (isWhitespaceOnly(text) && countImageElements(element) > 0 &&
+            hasOnlyAllowedPhrasingContent(element)) {
             return LeafKind::ImageOnly;
+        }
+        if (isWhitespaceOnly(text) && containsLayoutSpace(text) &&
+            hasOnlyAllowedPhrasingContent(element)) {
+            return LeafKind::SpacerBr;
+        }
+        if (isWhitespaceOnly(text) && children.isEmpty()) {
+            return LeafKind::ProtectedFlow;
         }
         if (!isWhitespaceOnly(text) && hasOnlyAllowedPhrasingContent(element)) {
             return LeafKind::Paragraph;
@@ -522,8 +603,7 @@ LeafKind classifyLeaf(const QDomElement& element)
     }
 
     if (direct_blocks.count() == 1 &&
-        localName(direct_blocks.first()) == QStringLiteral("div") &&
-        !hasBlockDescendant(direct_blocks.first())) {
+        isSingleWrappedBlock(element, direct_blocks.first())) {
         return LeafKind::WrappedBlock;
     }
     return LeafKind::NestedComplex;
@@ -540,6 +620,7 @@ bool isLeafish(LeafKind kind)
     case LeafKind::AnchorOnly:
     case LeafKind::Heading:
     case LeafKind::ProtectedHeading:
+    case LeafKind::ProtectedFlow:
     case LeafKind::ExistingP:
         return true;
     case LeafKind::NestedComplex:
@@ -566,6 +647,7 @@ bool isConvertible(LeafKind kind,
     case LeafKind::AnchorOnly:
     case LeafKind::Heading:
     case LeafKind::ProtectedHeading:
+    case LeafKind::ProtectedFlow:
     case LeafKind::ExistingP:
     case LeafKind::NestedComplex:
     case LeafKind::Other:
@@ -587,6 +669,40 @@ QList<Leaf> classifyChildren(const QDomElement& parent)
     return leaves;
 }
 
+bool hasDecorativeBoxStyle(const QDomElement& element)
+{
+    const QString style = element.attribute(QStringLiteral("style"));
+    if (style.isEmpty()) {
+        return false;
+    }
+    const QStringList declarations = style.split(QLatin1Char(';'), Qt::SkipEmptyParts);
+    for (const QString& raw : declarations) {
+        const int colon = raw.indexOf(QLatin1Char(':'));
+        if (colon <= 0) {
+            continue;
+        }
+        const QString prop = raw.left(colon).trimmed().toLower();
+        const QString val = raw.mid(colon + 1).trimmed().toLower();
+        const bool box_prop =
+            prop == QLatin1String("border") || prop.startsWith(QLatin1String("border-")) ||
+            prop == QLatin1String("background") || prop.startsWith(QLatin1String("background-")) ||
+            prop == QLatin1String("height") || prop == QLatin1String("min-height") ||
+            prop == QLatin1String("width") || prop == QLatin1String("min-width");
+        if (!box_prop || val.isEmpty()) {
+            continue;
+        }
+        if (val == QLatin1String("0") || val == QLatin1String("0px") ||
+            val == QLatin1String("0em") || val == QLatin1String("0pt") ||
+            val == QLatin1String("auto") || val == QLatin1String("none") ||
+            val == QLatin1String("transparent") || val == QLatin1String("initial") ||
+            val == QLatin1String("inherit") || val == QLatin1String("normal")) {
+            continue;
+        }
+        return true;
+    }
+    return false;
+}
+
 bool collectCompatibilityFlow(const QDomElement& parent, QList<Leaf>& leaves)
 {
     for (QDomNode child = parent.firstChild(); !child.isNull(); child = child.nextSibling()) {
@@ -604,7 +720,7 @@ bool collectCompatibilityFlow(const QDomElement& parent, QList<Leaf>& leaves)
             // Only descend through div wrappers made entirely of known flow
             // leaves. Tables, sections and unknown blocks remain protected.
             if (collectCompatibilityFlow(element, nested) &&
-                nested.count() >= MIN_SHORT_PARENT_CHILDREN &&
+                !nested.isEmpty() &&
                 std::all_of(nested.cbegin(), nested.cend(), [](const Leaf& item) {
                     return isLeafish(item.kind);
                 })) {
@@ -612,32 +728,96 @@ bool collectCompatibilityFlow(const QDomElement& parent, QList<Leaf>& leaves)
                 continue;
             }
         }
-        const bool blank_prefix = leaf.kind == LeafKind::Other &&
-            localName(element) == QStringLiteral("div") &&
-            isWhitespaceOnly(visibleText(element)) && hasOnlyAllowedPhrasingContent(element);
-        if (leaf.kind == LeafKind::Paragraph || blank_prefix) {
+        const bool phrasing_div = localName(element) == QStringLiteral("div") &&
+            !hasBlockDescendant(element) && hasOnlyAllowedPhrasingContent(element);
+        const bool blank_prefix = phrasing_div &&
+            !hasDecorativeBoxStyle(element) &&
+            isWhitespaceOnly(visibleText(element)) &&
+            countImageElements(element) == 0 &&
+            countElementsByLocalName(element, QStringLiteral("br")) == 0;
+        const bool can_continue = phrasing_div &&
+            (leaf.kind == LeafKind::Paragraph ||
+             leaf.kind == LeafKind::SceneBreak ||
+             leaf.kind == LeafKind::ImageOnly ||
+             leaf.kind == LeafKind::SpacerBr ||
+             blank_prefix);
+        if (can_continue) {
             QVector<QDomNode> following;
-            bool meaningful = false;
-            QDomNode last;
+            bool has_text = false;
+            bool has_image = false;
+            bool has_br = false;
+            int last_content_index = -1;
+            int last_br_index = -1;
             for (QDomNode next = child.nextSibling(); !next.isNull(); next = next.nextSibling()) {
                 if (next.isText() || next.isCDATASection()) {
-                    meaningful |= !isWhitespaceOnly(next.nodeValue());
-                } else if (next.isElement() && isAllowedPhrasingName(localName(next)) &&
-                           hasOnlyAllowedPhrasingContent(next)) {
-                    meaningful |= !isWhitespaceOnly(visibleText(next)) || countImageElements(next) > 0;
+                    if (!isWhitespaceOnly(next.nodeValue())) {
+                        has_text = true;
+                        last_content_index = following.count();
+                    }
+                } else if (next.isElement()) {
+                    const QDomElement next_element = next.toElement();
+                    if (localName(next_element) == QStringLiteral("a") &&
+                        isAnchorOnly(next_element)) {
+                        break;
+                    }
+                    if (!isAllowedPhrasingName(localName(next_element)) ||
+                        !hasOnlyAllowedPhrasingContent(next_element)) {
+                        break;
+                    }
+                    const bool elem_text = !isWhitespaceOnly(visibleText(next_element));
+                    const bool elem_image = countImageElements(next_element) > 0;
+                    const bool elem_br = localName(next_element) == QStringLiteral("br") ||
+                        countElementsByLocalName(next_element, QStringLiteral("br")) > 0;
+                    if (elem_text) {
+                        has_text = true;
+                        last_content_index = following.count();
+                    }
+                    if (elem_image) {
+                        has_image = true;
+                        last_content_index = following.count();
+                    }
+                    if (elem_br) {
+                        has_br = true;
+                        if (blank_prefix && !has_text && !has_image) {
+                            last_br_index = following.count();
+                        }
+                    }
                 } else if (!next.isComment()) {
                     break;
                 }
                 following << next;
-                last = next;
             }
-            if (meaningful) {
+            if (has_text || has_image) {
                 // A publisher's prematurely closed div can leave the end of
-                // its sentence (often ruby/tcy) beside it. Keep the full inline
-                // run in this paragraph, in its original document order.
+                // its sentence (often ruby/tcy/gaiji) beside it. Keep the full
+                // inline run in this leaf, in its original document order.
+                following.resize(last_content_index + 1);
                 leaf.continuation = following;
-                leaf.kind = LeafKind::Paragraph;
-                child = last;
+                child = following.last();
+                if (has_text || leaf.kind == LeafKind::Paragraph) {
+                    if (leaf.kind == LeafKind::SceneBreak) {
+                        QString combined_text = visibleText(element);
+                        for (const QDomNode& node : following) {
+                            combined_text += visibleText(node);
+                        }
+                        leaf.kind = (!has_image && isSceneBreakText(combined_text))
+                            ? LeafKind::SceneBreak
+                            : LeafKind::Paragraph;
+                    } else {
+                        leaf.kind = LeafKind::Paragraph;
+                    }
+                } else if (leaf.kind == LeafKind::SceneBreak) {
+                    leaf.kind = LeafKind::Paragraph;
+                } else {
+                    leaf.kind = LeafKind::ImageOnly;
+                }
+            } else if (blank_prefix && has_br && last_br_index >= 0) {
+                // BookLive exports can split a spacer <div class="..."><br/></div>
+                // right before the <br/> at a flow-group boundary.
+                following.resize(last_br_index + 1);
+                leaf.continuation = following;
+                leaf.kind = LeafKind::SpacerBr;
+                child = following.last();
             }
         }
         leaves << leaf;
@@ -704,10 +884,15 @@ void considerParent(const QDomElement& element, int depth, int min_children,
 ParentMatch findContentParent(const QDomElement& body,
                               const BookLiveParagraphNormalizer::Options& options)
 {
+    const QVector<QDomElement> body_children = directElementChildren(body);
     ParentMatch standard;
-    for (const QDomElement& child : directElementChildren(body)) {
-        if (localName(child) == QStringLiteral("div")) {
-            considerParent(child, 1, MIN_STANDARD_PARENT_CHILDREN, options, standard);
+    if (body_children.count() >= MIN_STANDARD_PARENT_CHILDREN) {
+        considerParent(body, 0, MIN_STANDARD_PARENT_CHILDREN, options, standard);
+    } else {
+        for (const QDomElement& child : body_children) {
+            if (localName(child) == QStringLiteral("div")) {
+                considerParent(child, 1, MIN_STANDARD_PARENT_CHILDREN, options, standard);
+            }
         }
     }
     if (!standard.element.isNull()) {
@@ -715,9 +900,13 @@ ParentMatch findContentParent(const QDomElement& body,
     }
 
     ParentMatch short_match;
-    for (const QDomElement& child : directElementChildren(body)) {
-        if (localName(child) == QStringLiteral("div")) {
-            considerParent(child, 1, MIN_SHORT_PARENT_CHILDREN, options, short_match);
+    if (body_children.count() >= MIN_SHORT_PARENT_CHILDREN) {
+        considerParent(body, 0, MIN_SHORT_PARENT_CHILDREN, options, short_match);
+    } else {
+        for (const QDomElement& child : body_children) {
+            if (localName(child) == QStringLiteral("div")) {
+                considerParent(child, 1, MIN_SHORT_PARENT_CHILDREN, options, short_match);
+            }
         }
     }
     short_match.usedShortPass = !short_match.element.isNull();
@@ -739,6 +928,7 @@ BookLiveParagraphNormalizer::CandidateKind candidateKind(LeafKind kind)
     case LeafKind::AnchorOnly:
     case LeafKind::Heading:
     case LeafKind::ProtectedHeading:
+    case LeafKind::ProtectedFlow:
     case LeafKind::ExistingP:
     case LeafKind::NestedComplex:
     case LeafKind::Other:
@@ -1278,13 +1468,24 @@ bool containsAny(const QString& text, const QStringList& keywords)
     return false;
 }
 
-bool isTocLike(const QString& body_text, int link_count, int child_count)
+bool isTocLike(const QDomElement& body, const QString& body_text,
+               int link_count, int child_count)
 {
     const QString compact = compactText(body_text);
     const bool toc_label = compact.contains(QStringLiteral("目次"), Qt::CaseInsensitive) ||
         compact.contains(QStringLiteral("TableofContents"), Qt::CaseInsensitive) ||
         compact.contains(QStringLiteral("Contents"), Qt::CaseInsensitive);
     if (toc_label && (link_count >= 2 || compact.length() < 80)) {
+        return true;
+    }
+    const QString body_classes = body.attribute(QStringLiteral("class")).toLower();
+    static const QRegularExpression toc_class_pattern(
+        QStringLiteral("(?:^|\\s)(?:p-toc(?:\\b|\\.)|toc\\b|tocpage\\b)"));
+    if (toc_class_pattern.match(body_classes).hasMatch() && link_count >= 2) {
+        return true;
+    }
+    if (link_count >= 3 && link_count * 2 >= qMax(1, child_count) &&
+        compact.length() <= link_count * 80) {
         return true;
     }
     return link_count >= 8 && link_count * 2 >= qMax(1, child_count);
@@ -1367,7 +1568,8 @@ bool isNoticeOrImprint(const QString& body_text, const BookLiveParagraphNormaliz
         QStringLiteral("発行日"), QStringLiteral("発行者"), QStringLiteral("発行所"),
         QStringLiteral("発行元"), QStringLiteral("発行"), QStringLiteral("著者"),
         QStringLiteral("挿絵"), QStringLiteral("ISBN"), QStringLiteral("(c)"),
-        QStringLiteral("Printedin")
+        QStringLiteral("Printedin"), QStringLiteral("著作権を侵害"),
+        QStringLiteral("無断で複製"), QStringLiteral("JP-eコード")
     };
     for (const QString& keyword : publication_keywords) {
         if (compact.contains(keyword, Qt::CaseInsensitive)) {
@@ -1406,6 +1608,8 @@ void populateLeafCounts(BookLiveParagraphNormalizer::Analysis& analysis,
         case LeafKind::ProtectedHeading:
             analysis.protectedHeadingBlocks++;
             break;
+        case LeafKind::ProtectedFlow:
+            break;
         case LeafKind::ExistingP:
             analysis.existingParagraphs++;
             break;
@@ -1436,8 +1640,13 @@ void classifyAnalysis(BookLiveParagraphNormalizer::Analysis& analysis,
 
     const QString body_text = semanticText(body);
     analysis.bodyTextLength = compactText(body_text).length();
+    const bool substantial_prose = !parent.usedShortPass &&
+        analysis.paragraphLeaves >= MIN_SUBSTANTIAL_PROSE_PARAGRAPHS &&
+        analysis.bodyTextLength >= MIN_SUBSTANTIAL_PROSE_CHARS &&
+        analysis.linkCount == 0 &&
+        analysis.wrappedBlockLeaves <= 2;
 
-    if (isTocLike(body_text, analysis.linkCount, analysis.contentParentChildCount)) {
+    if (isTocLike(body, body_text, analysis.linkCount, analysis.contentParentChildCount)) {
         analysis.pageKind = BookLiveParagraphNormalizer::PageKind::TocLike;
         analysis.reason = QStringLiteral("toc-like nested div flow");
     } else if (analysis.nestedComplexLeaves > 0 || analysis.otherLeaves > 0) {
@@ -1450,7 +1659,8 @@ void classifyAnalysis(BookLiveParagraphNormalizer::Analysis& analysis,
         analysis.pageKind = BookLiveParagraphNormalizer::PageKind::NoticeOrImprint;
         analysis.candidate = true;
         analysis.reason = QStringLiteral("notice/imprint-like short div flow requires manual review");
-    } else if (analysis.paragraphLeaves < MIN_AUTO_PARAGRAPHS || parent.usedShortPass) {
+    } else if ((analysis.paragraphLeaves < MIN_AUTO_PARAGRAPHS && !substantial_prose) ||
+               parent.usedShortPass) {
         analysis.pageKind = BookLiveParagraphNormalizer::PageKind::ShortFlow;
         analysis.candidate = true;
         analysis.reason = QStringLiteral("short div paragraph flow requires manual review");
